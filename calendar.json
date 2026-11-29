@@ -1,21 +1,5 @@
 [
 {
-"title": "Goods Trade Balance",
-"country": "USD",
-"date": "2026-11-27T08:30:00-05:00",
-"impact": "Low",
-"forecast": "-135.9B",
-"previous": "-134.9B"
-},
-{
-"title": "Prelim Wholesale Inventories m/m",
-"country": "USD",
-"date": "2026-11-27T08:30:00-05:00",
-"impact": "Low",
-"forecast": "0.5%",
-"previous": "0.6%"
-},
-{
 "title": "Chicago PMI",
 "country": "USD",
 "date": "2026-11-30T09:45:00-05:00",
