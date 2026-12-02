@@ -1,13 +1,5 @@
 [
 {
-"title": "Chicago PMI",
-"country": "USD",
-"date": "2026-11-30T09:45:00-05:00",
-"impact": "Low",
-"forecast": "54.2",
-"previous": "55.3"
-},
-{
 "title": "Final Manufacturing PMI",
 "country": "USD",
 "date": "2026-12-01T09:45:00-05:00",
