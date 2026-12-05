@@ -1,45 +1,5 @@
 [
 {
-"title": "Unemployment Claims",
-"country": "USD",
-"date": "2026-12-03T08:30:00-05:00",
-"impact": "Low",
-"forecast": "192K",
-"previous": "189K"
-},
-{
-"title": "Final Services PMI",
-"country": "USD",
-"date": "2026-12-03T09:45:00-05:00",
-"impact": "Low",
-"forecast": "54.7",
-"previous": "54.7"
-},
-{
-"title": "ISM Services PMI",
-"country": "USD",
-"date": "2026-12-03T10:00:00-05:00",
-"impact": "Medium",
-"forecast": "54.6",
-"previous": "54.5"
-},
-{
-"title": "Factory Orders m/m",
-"country": "USD",
-"date": "2026-12-03T10:00:00-05:00",
-"impact": "Low",
-"forecast": "0.4%",
-"previous": "1.8%"
-},
-{
-"title": "Natural Gas Storage",
-"country": "USD",
-"date": "2026-12-03T10:30:00-05:00",
-"impact": "Low",
-"forecast": "-22B",
-"previous": "-24B"
-},
-{
 "title": "Average Hourly Earnings m/m",
 "country": "USD",
 "date": "2026-12-04T08:30:00-05:00",
