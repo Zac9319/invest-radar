@@ -38,5 +38,221 @@
 "impact": "Medium",
 "forecast": "",
 "previous": "4.3%"
+},
+{
+"title": "Consumer Credit m/m",
+"country": "USD",
+"date": "2026-12-07T15:00:00-05:00",
+"impact": "Low",
+"forecast": "14.2B",
+"previous": "27.8B"
+},
+{
+"title": "NFIB Small Business Index",
+"country": "USD",
+"date": "2026-12-08T06:00:00-05:00",
+"impact": "Low",
+"forecast": "98.3",
+"previous": "97.8"
+},
+{
+"title": "ADP Weekly Employment Change",
+"country": "USD",
+"date": "2026-12-08T08:16:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "21.0K"
+},
+{
+"title": "Revised Nonfarm Productivity q/q",
+"country": "USD",
+"date": "2026-12-08T08:30:00-05:00",
+"impact": "Low",
+"forecast": "4.3%",
+"previous": "3.6%"
+},
+{
+"title": "Revised Unit Labor Costs q/q",
+"country": "USD",
+"date": "2026-12-08T08:30:00-05:00",
+"impact": "Low",
+"forecast": "-1.4%",
+"previous": "-0.7%"
+},
+{
+"title": "Trade Balance",
+"country": "USD",
+"date": "2026-12-08T08:30:00-05:00",
+"impact": "Low",
+"forecast": "-119.4B",
+"previous": "-105.0B"
+},
+{
+"title": "10-y Bond Auction",
+"country": "USD",
+"date": "2026-12-08T13:01:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "5.02|2.5"
+},
+{
+"title": "API Weekly Statistical Bulletin",
+"country": "USD",
+"date": "2026-12-08T16:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "Existing Home Sales",
+"country": "USD",
+"date": "2026-12-09T10:00:00-05:00",
+"impact": "Low",
+"forecast": "3.67B",
+"previous": "3.75M"
+},
+{
+"title": "Final Wholesale Inventories m/m",
+"country": "USD",
+"date": "2026-12-09T10:00:00-05:00",
+"impact": "Low",
+"forecast": "0.9%",
+"previous": "0.9%"
+},
+{
+"title": "Crude Oil Inventories",
+"country": "USD",
+"date": "2026-12-09T10:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "3.3M"
+},
+{
+"title": "Federal Funds Rate",
+"country": "USD",
+"date": "2026-12-09T14:00:00-05:00",
+"impact": "High",
+"forecast": "4.25%",
+"previous": "4.00%"
+},
+{
+"title": "FOMC Economic Projections",
+"country": "USD",
+"date": "2026-12-09T14:00:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "FOMC Statement",
+"country": "USD",
+"date": "2026-12-09T14:00:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "FOMC Press Conference",
+"country": "USD",
+"date": "2026-12-09T14:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "Core CPI m/m",
+"country": "USD",
+"date": "2026-12-10T08:30:00-05:00",
+"impact": "High",
+"forecast": "0.2%",
+"previous": "0.3%"
+},
+{
+"title": "Core CPI y/y",
+"country": "USD",
+"date": "2026-12-10T08:30:00-05:00",
+"impact": "High",
+"forecast": "2.9%",
+"previous": "2.6%"
+},
+{
+"title": "CPI m/m",
+"country": "USD",
+"date": "2026-12-10T08:30:00-05:00",
+"impact": "High",
+"forecast": "-0.1%",
+"previous": "0.4%"
+},
+{
+"title": "CPI y/y",
+"country": "USD",
+"date": "2026-12-10T08:30:00-05:00",
+"impact": "High",
+"forecast": "3.7%",
+"previous": "3.7%"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-12-10T08:30:00-05:00",
+"impact": "Low",
+"forecast": "193K",
+"previous": "181K"
+},
+{
+"title": "Natural Gas Storage",
+"country": "USD",
+"date": "2026-12-10T10:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "-24B"
+},
+{
+"title": "30-y Bond Auction",
+"country": "USD",
+"date": "2026-12-10T13:01:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "5.44|2.4"
+},
+{
+"title": "Federal Budget Balance",
+"country": "USD",
+"date": "2026-12-10T14:00:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "-404.1B"
+},
+{
+"title": "FOMC Member Barkin Speaks",
+"country": "USD",
+"date": "2026-12-11T09:40:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "FOMC Member Goolsbee Speaks",
+"country": "USD",
+"date": "2026-12-11T09:40:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "FOMC Member Waller Speaks",
+"country": "USD",
+"date": "2026-12-11T14:00:00-05:00",
+"impact": "Medium",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "FOMC Member Cook Speaks",
+"country": "USD",
+"date": "2026-12-11T14:15:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": ""
 }
 ]
