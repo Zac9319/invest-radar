@@ -2538,7 +2538,7 @@ async function loadMa50(force) {
   ma50Busy = true;
   try {
     const m = state.markets || (state.markets = await fetchMarkets());
-    const uni = m.filter(x => !(Math.abs(x.current_price - 1) < 0.03 && STABLE_RE.test(x.symbol + x.name)) && !(STABLE_RE.test(x.symbol) && Math.abs(x.price_change_percentage_30d_in_currency ?? 0) < 3) && !WRAP_RE.test(x.id + ' ' + x.name) && !/^(xaut|paxg)$/i.test(x.symbol)).slice(0, 50);
+    const uni = m.filter(x => !(Math.abs(x.current_price - 1) < 0.03 && STABLE_RE.test(x.symbol + x.name)) && !(STABLE_RE.test(x.symbol) && Math.abs(x.price_change_percentage_30d_in_currency ?? 0) < 3) && !WRAP_RE.test(x.id + ' ' + x.name) && !/^(xaut|paxg|figr_heloc)$/i.test(x.symbol) && !(Math.abs(x.price_change_percentage_30d_in_currency ?? 9) < 3 && Math.abs(x.price_change_percentage_7d_in_currency ?? 9) < 1.5)).slice(0, 50); // 排除價格幾乎不動的穩定幣、生息代幣、RWA
     let done = 0;
     const res = await pool(uni, 4, async it => {
       const sym = it.symbol.toUpperCase(), d = await ma50Bars(sym).catch(() => null);
