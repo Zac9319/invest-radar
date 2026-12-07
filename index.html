@@ -251,6 +251,8 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="alerts" id="lockBanner" style="margin-top:10px"></div>
   <h2>即時提醒</h2>
   <div class="card" id="liveAlerts"></div>
+  <h2>今日訊號 <small>50 日均線＋波動度倉位＋平均K · 每天 08:00 收盤後更新</small><span class="sp"></span><button class="btn ghost sm" id="ma50Re">⟳</button></h2>
+  <div class="card" id="ma50Card"><div class="empty">計算中…</div></div>
   <h2>今日機會 <small>做多與做空分數前 5 名</small><span class="sp"></span><button class="btn ghost sm" data-tab="scan">完整篩選</button></h2>
   <div class="card" id="oppList"><div class="empty">掃描中…</div></div>
   <h2>重點新聞 <small>總經、美股、加密 10～20 篇，依重要性排序</small><span class="sp"></span><button class="btn ghost sm" id="newsRefresh">⟳</button></h2>
@@ -1403,6 +1405,7 @@ function openSettings() {
     <h2>顯示</h2><div class="card grid2"><div class="field"><label>漲跌顏色</label><select id="sCol"><option value="tw">台灣（紅漲綠跌）</option><option value="intl" ${s.color === 'intl' ? 'selected' : ''}>國際（綠漲紅跌）</option></select></div>
       <div class="field"><label>主題</label><select id="sTheme"><option value="cyber" ${s.theme === 'cyber' ? 'selected' : ''}>賽博龐克</option><option value="pixel" ${s.theme === 'pixel' ? 'selected' : ''}>像素風</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>深色</option><option value="light" ${s.theme === 'light' ? 'selected' : ''}>淺色</option></select></div>
       <div class="field"><label>字體</label><select id="sFs">${[['14px', '小'], ['15px', '中'], ['17px', '大']].map(([v, l]) => `<option value="${v}" ${v === s.fs ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <h2>今日訊號（50 日均線系統）</h2><div class="card"><div class="field"><label>目標年化波動率</label><select id="sMaVol">${[[40, '40%（保守）'], [50, '50%'], [60, '60%（積極）']].map(([v, l]) => `<option value="${v}" ${v === (s.ma50Vol || 40) ? 'selected' : ''}>${l}</option>`).join('')}</select></div><p class="note">建議持倉％＝目標年化波動率 ÷ 該幣過去 30 天的年化波動率，最多 100%。和你 TradingView 指標的同名設定一樣。</p></div>
     <h2>備份與還原 <small>電腦和手機之間搬移資料</small></h2><div class="card">
       <p class="note">備份包含自選清單、持倉、交易計畫與日誌、風控與顯示設定。複製後貼到另一台裝置的這裡按「還原」。</p>
       <label class="chk" style="margin:8px 0"><input type="checkbox" id="bkKey"> 一併備份 Twelve Data key</label>
@@ -1413,7 +1416,8 @@ function openSettings() {
   $('#bkRestore').onclick = () => { const t = $('#bkText').value.trim(); if (!t) return toast('請先貼上備份內容'); restoreJson(t); };
   $('#sSave').onclick = () => {
     const keyChanged = $('#sKey').value.trim() !== s.tdKey;
-    Object.assign(s, { tdKey: $('#sKey').value.trim(), tempLow: +$('#sTL').value, tempHigh: +$('#sTH').value, whaleN: +$('#sWN').value, whaleMin: +$('#sWM').value, exHft: $('#sHft').checked, color: $('#sCol').value, theme: $('#sTheme').value, fs: $('#sFs').value });
+    Object.assign(s, { tdKey: $('#sKey').value.trim(), tempLow: +$('#sTL').value, tempHigh: +$('#sTH').value, whaleN: +$('#sWN').value, whaleMin: +$('#sWM').value, exHft: $('#sHft').checked, color: $('#sCol').value, theme: $('#sTheme').value, fs: $('#sFs').value, ma50Vol: +$('#sMaVol').value });
+    loadMa50().catch(() => {});
     saveSet(); applyDisplay(); closeModal(); toast('已儲存');
     if (state.whale) state.whale.t = 0;
     renderAllViews(); if (keyChanged) loadUS();
@@ -1647,7 +1651,7 @@ function planCard(p) {
       <button class="btn ghost sm" data-pact="del" data-id="${p.pid}">刪除</button></div></div>`;
 }
 function renderToday() {
-  renderSession(); renderNews(); renderEco();
+  renderSession(); renderNews(); renderEco(); renderMa50();
   if (!$('#regimeCard')) return;
   const R = computeRegime();
   $('#regimeCard').innerHTML = R ? `<div class="regime"><div class="big ${R.cls}">${R.label}</div><div><div style="font-weight:700">${esc(R.tip)}</div><div class="note">今日市場環境</div></div></div>
@@ -2467,6 +2471,131 @@ async function loadCvd(tf) {
   ch.timeScale().fitContent();
 }
 
+/* ================= 50 日均線＋波動度倉位＋平均K（使用者的 Pine Script 移植） ================= */
+// 規則與 TradingView 指標「50日均線＋波動度倉位＋平均K」相同：
+// 收盤站上 50 日均線且平均K 收漲才進場；收盤跌破就全部賣出；持倉＝目標年化波動率 ÷ 30 天年化波動率（上限 100%）；
+// 和系統模擬持倉差超過 10 個百分點才調整。只用「已收盤」的日線（每天台北 08:00 收盤）。
+const MA50 = { maLen: 50, volLen: 30, maxPct: 100, bandPts: 10, fee: 0.1 };
+let ma50Busy = false;
+const dayStartUTC = (t = Date.now()) => Math.floor(t / 864e5) * 864e5;
+
+// 對一串日 K（舊→新）逐根模擬，回傳每根的狀態
+function ma50Run(bars, tgtVolPct) {
+  const P = MA50, out = [], maxW = P.maxPct / 100, band = P.bandPts / 100, fee = P.fee / 100, lr = [];
+  let haOp = null, haCp = null, inTrend = false, coin = 0, cash = 1, sum = 0;
+  bars.forEach((b, i) => {
+    const haC = (b.o + b.h + b.l + b.c) / 4, haO = haOp == null ? (b.o + b.c) / 2 : (haOp + haCp) / 2, haUp = haC > haO;
+    haOp = haO; haCp = haC;
+    sum += b.c; if (i >= P.maLen) sum -= bars[i - P.maLen].c;
+    const ma = i >= P.maLen - 1 ? sum / P.maLen : null;
+    if (i > 0) lr.push(Math.log(b.c / bars[i - 1].c));
+    let vol = null;
+    if (lr.length >= P.volLen) { // ta.stdev(..., biased=false)：樣本標準差
+      const w = lr.slice(-P.volLen), m = w.reduce((s, x) => s + x, 0) / w.length;
+      vol = Math.sqrt(w.reduce((s, x) => s + (x - m) ** 2, 0) / (w.length - 1)) * Math.sqrt(365);
+    }
+    const up = ma != null && b.c > ma;
+    if (!inTrend && up && haUp) inTrend = true; else if (inTrend && !up) inTrend = false;
+    const tgt = inTrend ? (vol > 0 ? Math.min(maxW, tgtVolPct / 100 / vol) : maxW) : 0;
+    if (coin !== 0) coin *= b.c / bars[i - 1].c;
+    const eqv = coin + cash, cur = eqv ? coin / eqv : 0;
+    const enter = tgt > 0 && coin === 0, exitAll = tgt === 0 && coin !== 0;
+    const adjust = !enter && !exitAll && coin !== 0 && tgt > 0 && Math.abs(tgt - cur) > band, addUp = adjust && tgt > cur;
+    if (enter || exitAll || adjust) {
+      const delta = exitAll ? -coin : tgt * eqv - coin;
+      cash -= delta + fee * Math.abs(delta);
+      coin = exitAll ? 0 : coin + delta;
+    }
+    const eq = coin + cash;
+    out.push({ t: b.t, c: b.c, ma, vol, haUp, up, inTrend, tgt, enter, exitAll, adjust, addUp, held: eq ? coin / eq : 0, eq });
+  });
+  return out;
+}
+// 回測摘要：從均線算得出來的那天起，系統 vs 一直持有
+function ma50Stats(bars, run) {
+  const s = MA50.maLen; if (run.length < s + 30) return null;
+  const dd = a => { let pk = -Infinity, m = 0; a.forEach(x => { pk = Math.max(pk, x); m = Math.min(m, x / pk - 1); }); return m * 100; };
+  const sys = run.slice(s - 1).map(r => r.eq), hold = bars.slice(s - 1).map(b => b.c);
+  return { days: sys.length - 1, sys: (sys[sys.length - 1] / sys[0] - 1) * 100, hold: (hold[hold.length - 1] / hold[0] - 1) * 100, sysDD: dd(sys), holdDD: dd(hold), trades: run.slice(s).filter(r => r.enter).length };
+}
+async function ma50Bars(sym) {
+  const start = dayStartUTC(), ttl = Math.max(60e3, Math.min(6 * 36e5, Date.now() - start)); // 過了台北 08:00 就重抓
+  const mapBy = (list, k = 1) => list.map(x => ({ t: Math.floor(+x[0] / 1000), o: +x[1] / k, h: +x[2] / k, l: +x[3] / k, c: +x[4] / k })).reverse();
+  const tries = [['spot', sym, 1], ['linear', sym, 1], ['linear', '1000' + sym, 1000], ['linear', sym + '1000', 1000]];
+  for (const [cat, s, k] of tries) {
+    try { const r = await by(`kline?category=${cat}&symbol=${s}USDT&interval=D&limit=1000`, ttl); if (r.list && r.list.length > 80) return { bars: mapBy(r.list, k), src: 'Bybit' }; } catch (e) {}
+  }
+  try {
+    const r = await getJSON(HL, ttl, false, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'candleSnapshot', req: { coin: sym, interval: '1d', startTime: Date.now() - 1000 * 864e5, endTime: Date.now() } }) });
+    if (Array.isArray(r) && r.length > 80) return { bars: r.map(x => ({ t: Math.floor(x.t / 1000), o: +x.o, h: +x.h, l: +x.l, c: +x.c })), src: 'Hyperliquid' };
+  } catch (e) {}
+  return null;
+}
+async function loadMa50(force) {
+  if (ma50Busy) return;
+  const day = dayStartUTC(), tv = state.set.ma50Vol || 40;
+  if (!force && state.ma50 && state.ma50.day === day && state.ma50.tv === tv) return renderMa50();
+  ma50Busy = true;
+  try {
+    const m = state.markets || (state.markets = await fetchMarkets());
+    const uni = m.filter(x => !(Math.abs(x.current_price - 1) < 0.03 && STABLE_RE.test(x.symbol + x.name)) && !(STABLE_RE.test(x.symbol) && Math.abs(x.price_change_percentage_30d_in_currency ?? 0) < 3) && !WRAP_RE.test(x.id + ' ' + x.name) && !/^(xaut|paxg)$/i.test(x.symbol)).slice(0, 50);
+    let done = 0;
+    const res = await pool(uni, 4, async it => {
+      const sym = it.symbol.toUpperCase(), d = await ma50Bars(sym).catch(() => null);
+      done++; if ($('#ma50Card') && !state.ma50) $('#ma50Card').innerHTML = `<div class="empty"><span class="spin">⟳</span> 計算中 ${done}/${uni.length}…</div>`;
+      if (!d) return { id: it.id, sym, rank: it.market_cap_rank, miss: true };
+      const bars = d.bars.filter(b => b.t * 1000 < day); // 只用已收盤的日 K
+      if (bars.length < MA50.maLen + 2) return { id: it.id, sym, rank: it.market_cap_rank, miss: true };
+      const run = ma50Run(bars, tv), L = run[run.length - 1];
+      return { id: it.id, sym, rank: it.market_cap_rank, src: d.src, L, st: ma50Stats(bars, run) };
+    });
+    const ok = res.filter(r => !r.miss);
+    state.ma50 = { day, tv, at: Date.now(), rows: res, barT: ok.length ? Math.max(...ok.map(r => r.L.t)) : null };
+    const buy = ok.filter(r => r.L.enter).map(r => r.sym), sell = ok.filter(r => r.L.exitAll).map(r => r.sym);
+    if (buy.length || sell.length) notify('📈 50 日均線系統：今日訊號', [buy.length ? '買進 ' + buy.join('、') : '', sell.length ? '賣出 ' + sell.join('、') : ''].filter(Boolean).join('；'), 'ma50:' + day);
+  } catch (e) { state.ma50err = '讀取失敗：' + e.message; }
+  ma50Busy = false;
+  renderMa50();
+}
+function ma50Act(L) {
+  if (L.enter) return ['買進', 'up', `持有 ${Math.round(L.tgt * 100)}%`];
+  if (L.exitAll) return ['全部賣出', 'down', '跌破 50 日線'];
+  if (L.adjust) return [L.addUp ? '加碼' : '減碼', L.addUp ? 'up' : 'warn', `調到 ${Math.round(L.tgt * 100)}%`];
+  if (L.held > 0) return ['持有', 'flat', `約 ${Math.round(L.held * 100)}%`];
+  if (L.up && !L.inTrend) return ['等平均K', 'warn', '站上均線，平均K 還沒收漲'];
+  return ['空手', 'flat', '在 50 日線下方'];
+}
+function ma50Row(r) {
+  const L = r.L, [a, c, d] = ma50Act(L), dist = (L.c / L.ma - 1) * 100;
+  return `<div class="row" data-coin="${esc(r.id)}"><div class="nm"><b>${esc(r.sym)} <span class="act ${c}">${a}</span> <span class="note">${esc(d)}</span></b>
+    <span>離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'}</span></div>
+    <div class="px num"><div>${fmt.price(L.c)}</div><div class="mute">#${r.rank || '—'}</div><div style="margin-top:4px">${tvBtn('c', r.sym)}</div></div></div>`;
+}
+function renderMa50() {
+  const el = $('#ma50Card'); if (!el) return;
+  const M = state.ma50;
+  if (!M) { el.innerHTML = `<div class="empty">${state.ma50err ? esc(state.ma50err) : '<span class="spin">⟳</span> 計算中…'}</div>`; return; }
+  const ok = M.rows.filter(r => !r.miss), miss = M.rows.filter(r => r.miss);
+  const G = (f) => ok.filter(r => f(r.L));
+  const buy = G(L => L.enter), sell = G(L => L.exitAll), adj = G(L => L.adjust), hold = G(L => !L.enter && !L.exitAll && !L.adjust && L.held > 0), wait = G(L => !L.held && L.up && !L.inTrend && !L.enter);
+  const flat = ok.length - buy.length - sell.length - adj.length - hold.length - wait.length;
+  const d = M.barT ? new Date(M.barT * 1000) : null, ds = d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}` : '—';
+  const grp = (title, L, open) => L.length ? `<details ${open ? 'open' : ''} style="margin-top:8px"><summary style="cursor:pointer"><b>${title}</b> <span class="note">${L.length} 檔</span></summary>${L.map(ma50Row).join('')}</details>` : '';
+  // 回測
+  const S = ok.filter(r => r.st), med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  const beat = S.filter(r => r.st.sys > r.st.hold).length, lessDD = S.filter(r => r.st.sysDD > r.st.holdDD).length;
+  const bt = S.length ? `<details style="margin-top:10px"><summary class="note" style="cursor:pointer">回測：這 ${S.length} 檔用同一套規則跑過去的資料（展開看每檔）</summary>
+    <div class="note" style="margin-top:6px">中位數：系統報酬 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sys)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.hold)), 0)}；最大回撤 系統 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sysDD)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.holdDD)), 0)}。報酬贏過一直持有 ${beat}/${S.length} 檔，回撤比較小 ${lessDD}/${S.length} 檔。已扣手續費 0.1%。每檔資料長度不同（多數約 2.5 年），而且只回測「現在」的前 50 名，會高估表現（倖存者偏差），只能當參考。</div>
+    <table style="margin-top:6px"><thead><tr><th>幣</th><th>系統</th><th>持有</th><th>系統回撤</th><th>持有回撤</th><th>次數</th></tr></thead><tbody>
+    ${[...S].sort((a, b) => (b.st.sys - b.st.hold) - (a.st.sys - a.st.hold)).map(r => `<tr><td>${esc(r.sym)} <span class="mute">${Math.round(r.st.days / 30)}月</span></td><td class="num ${cls(r.st.sys)}">${fmt.pct(r.st.sys, 0)}</td><td class="num ${cls(r.st.hold)}">${fmt.pct(r.st.hold, 0)}</td><td class="num">${fmt.pct(r.st.sysDD, 0)}</td><td class="num">${fmt.pct(r.st.holdDD, 0)}</td><td class="num">${r.st.trades}</td></tr>`).join('')}</tbody></table></details>` : '';
+  el.innerHTML = `<div class="note">判斷用 <b style="color:var(--text)">${ds}</b> 的日線收盤（台北 ${d ? `${new Date(M.barT * 1000 + 864e5).getMonth() + 1}/${new Date(M.barT * 1000 + 864e5).getDate()}` : ''} 早上 8:00 收盤）· 市值前 50 名（不含穩定幣）· 目標年化波動 ${M.tv}%</div>
+    ${!buy.length && !sell.length && !adj.length ? '<div class="note" style="margin-top:8px;color:var(--text)">今天沒有買進、賣出或調整的訊號，照原本的部位不動。</div>' : ''}
+    ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調整倉位', adj, true)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}
+    <div class="note" style="margin-top:8px">空手（在 50 日線下方）${flat} 檔${miss.length ? ` · 抓不到日線：${miss.map(r => esc(r.sym)).join('、')}` : ''}</div>
+    ${bt}
+    <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。</div>`;
+}
+
 /* ================= 重大經濟數據 ================= */
 // [正則, 中文名, 重要性 3高 2中 1低, 說明]
 const ECO_MAP = [
@@ -2591,6 +2720,7 @@ async function loadAll(force) {
   if (currentTab === 'scan' && scrView === 'whale') loadWhales(force);
   hlCtx('xyz').then(x => { state.hlx = x; }).catch(() => {});
   loadScreener('c', force).then(() => loadScreener('u', force)).then(checkAlerts); loadEarnings(); fillUsFromHL();
+  loadMa50(force).catch(() => {});
   loadEco(force).catch(() => {});
   loadNews(force).catch(e => { state.errors.news = '新聞讀取失敗：' + e.message; renderNews(); });
   checkAlerts();
@@ -2620,6 +2750,7 @@ document.addEventListener('click', e => {
   if (p) return planAction(p.dataset.pact, p.dataset.id);
   const ns = e.target.closest('#newsSeg button,#newsSeg2 button');
   if (ns) { newsView = ns.dataset.v; renderNews(); if (currentTab === 'market') renderMarket(); return; }
+  if (e.target.closest('#ma50Re')) { toast('重新計算今日訊號…'); loadMa50(true); return; }
   if (e.target.closest('#newsRefresh')) { toast('更新新聞…'); loadNews(true); return; }
   const nc = e.target.closest('[data-newscoin]');
   if (nc) { const S = nc.dataset.newscoin, m = (state.markets || []).find(x => x.symbol.toUpperCase() === S) || state.wl.crypto.find(x => x.sym.toUpperCase() === S); if (m) { closeModal(); openDetail('coin', m.id); } return; }
@@ -2677,7 +2808,7 @@ goTab(startTab);
 renderAllViews();
 loadAll();
 setInterval(() => { if (!document.hidden) loadAll(); }, 5 * 60e3);
-setInterval(() => { if (!document.hidden) { renderSession(); renderEco(); ecoAlerts(); if (Date.now() - (state.news?.at || 0) > 10 * 60e3) loadNews().catch(() => {}); } }, 30e3);
+setInterval(() => { if (!document.hidden) { renderSession(); renderEco(); ecoAlerts(); if (state.ma50 && state.ma50.day !== dayStartUTC()) loadMa50(); if (Date.now() - (state.news?.at || 0) > 10 * 60e3) loadNews().catch(() => {}); } }, 30e3);
 setInterval(() => { if (!document.hidden) { fetchMarkets().then(d => { state.markets = d; checkAlerts(); }).catch(() => {}); hlCtx('xyz').then(x => { state.hlx = x; }).catch(() => {}); } }, 60e3);
 try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
 </script>
