@@ -1,0 +1,98 @@
+name: 更新美股前50日線
+on:
+  schedule:
+    - cron: '40 22 * * 1-5'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/us50.yml']
+permissions:
+  contents: write
+concurrency: us50
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 抓取市值前 50 與日線
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse, time, datetime, os, re
+          UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'application/json'}
+          def get(url, tries=3):
+              err = None
+              for i in range(tries):
+                  try:
+                      return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30))
+                  except Exception as e:
+                      err = e; time.sleep(2 + 3 * i)
+              raise err
+          FALLBACK = ['NVDA','AAPL','MSFT','GOOGL','AMZN','AVGO','META','TSLA','TSM','BRK-B','LLY','JPM','WMT','ORCL','V','MA','XOM','NFLX','JNJ','PLTR','COST','ABBV','AMD','BAC','HD','PG','ASML','KO','GE','CVX','CSCO','UNH','IBM','MU','WFC','PM','MS','GS','CAT','AXP','TMUS','CRM','BABA','MRK','LIN','RTX','SAP','NVO','ABT','MCD','SHOP','TM','AZN','INTC','UBER','PEP']
+          old = {}
+          try:
+              o = get('https://raw.githubusercontent.com/%s/data/us50.json' % os.environ['REPO'], 1)
+              old = {x['sym']: x for x in o.get('list', [])}
+          except Exception as e:
+              print('no previous data:', e)
+          src = 'nasdaq'
+          try:
+              rows = get('https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true')['data']['rows']
+              def cap(r):
+                  try: return float(str(r.get('marketCap') or '0').replace(',', ''))
+                  except Exception: return 0.0
+              rows = [r for r in rows if '^' not in r['symbol'] and cap(r) > 0]
+              rows.sort(key=cap, reverse=True)
+              seen, top = set(), []
+              for r in rows:
+                  key = re.sub(r'\s+(class [a-z]\b|common stock|ordinary shares|american depositary|ads\b|inc\b|inc\.|corp\b|corp\.|corporation\b|ltd\b|plc\b|n\.v\.|s\.a\.|holdings?\b).*', '', r['name'].lower()).strip()[:30]
+                  if key in seen: continue
+                  seen.add(key)
+                  top.append({'sym': r['symbol'].strip().replace('/', '-'), 'name': r['name'], 'cap': cap(r)})
+                  if len(top) >= 50: break
+              if len(top) < 40: raise ValueError('too few rows')
+          except Exception as e:
+              print('nasdaq screener failed, using fallback list:', e)
+              src = 'fallback'
+              top = [{'sym': s, 'name': s, 'cap': None} for s in FALLBACK[:50]]
+          now = datetime.datetime.now(datetime.timezone.utc)
+          rd = lambda v: round(v, 4 if abs(v) < 10 else 2)
+          out, fails = [], []
+          for i, x in enumerate(top):
+              s = x['sym']
+              try:
+                  j = get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=2y&interval=1d&includePrePost=false' % urllib.parse.quote(s))
+                  r = j['chart']['result'][0]; q = r['indicators']['quote'][0]; meta = r.get('meta', {})
+                  off = meta.get('gmtoffset', -18000); bars = []
+                  for k, t in enumerate(r.get('timestamp') or []):
+                      o, h, l, c = q['open'][k], q['high'][k], q['low'][k], q['close'][k]
+                      if None in (o, h, l, c): continue
+                      day = datetime.datetime.fromtimestamp(t + off, datetime.timezone.utc).date()
+                      bars.append([(day - datetime.date(1970, 1, 1)).days, o, h, l, c])
+                  reg = (meta.get('currentTradingPeriod') or {}).get('regular') or {}
+                  if reg and reg.get('start', 0) <= now.timestamp() < reg.get('end', 0) and bars:
+                      bars.pop()  # 盤中：最後一根還沒收盤
+                  bars = bars[-420:]
+                  if len(bars) < 60: raise ValueError('only %d bars' % len(bars))
+                  out.append({'sym': s, 'name': x['name'], 'cap': x['cap'], 'rank': i + 1,
+                              't': [b[0] for b in bars], 'o': [rd(b[1]) for b in bars], 'h': [rd(b[2]) for b in bars], 'l': [rd(b[3]) for b in bars], 'c': [rd(b[4]) for b in bars]})
+              except Exception as e:
+                  print('fail', s, e); fails.append(s)
+                  if s in old:
+                      o = dict(old[s]); o['rank'] = i + 1; o['stale'] = True; out.append(o)
+              time.sleep(0.5)
+          if len(out) < 30:
+              raise SystemExit('too few symbols (%d), keep previous file' % len(out))
+          json.dump({'updated': now.isoformat(), 'src': src, 'fails': fails, 'list': out}, open('out/us50.json', 'w'), separators=(',', ':'))
+          print('symbols', len(out), 'fails', fails, 'src', src)
+          PY
+      - name: 推到 data 分支（只保留最新一份，不累積歷史）
+        run: |
+          cd out
+          git init -q
+          git checkout -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add us50.json
+          git commit -qm "美股前50日線"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
