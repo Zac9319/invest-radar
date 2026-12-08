@@ -251,7 +251,7 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="alerts" id="lockBanner" style="margin-top:10px"></div>
   <h2>即時提醒</h2>
   <div class="card" id="liveAlerts"></div>
-  <h2>今日訊號 <small>50 日均線＋波動度倉位＋平均K · 每天 08:00 收盤後更新</small><span class="sp"></span><button class="btn ghost sm" id="ma50Re">⟳</button></h2>
+  <h2>今日訊號 <small>50 日均線＋波動度倉位＋平均K · 加密每天 08:00、美股每個交易日收盤後更新</small><span class="sp"></span><button class="btn ghost sm" id="ma50Re">⟳</button></h2>
   <div class="card" id="ma50Card"><div class="empty">計算中…</div></div>
   <h2>今日機會 <small>做多與做空分數前 5 名</small><span class="sp"></span><button class="btn ghost sm" data-tab="scan">完整篩選</button></h2>
   <div class="card" id="oppList"><div class="empty">掃描中…</div></div>
@@ -575,7 +575,11 @@ async function coinBars(item) {
 /* Twelve Data（美股、總體） */
 async function tdFetch(symbols, onProgress) {
   const key = state.set.tdKey;
-  if (!key) throw new Error('NO_KEY');
+  if (!key) { // 沒有 key 時，用今日訊號抓好的美股前 50 日線
+    const U = state.us50bars || {};
+    if (symbols.length && symbols.every(s => U[s])) return Object.fromEntries(symbols.map(s => [s, U[s]]));
+    throw new Error('NO_KEY');
+  }
   const out = {}, need = [];
   for (const s of symbols) { const c = store.get('td_' + s); if (c && Date.now() - c.t < 15 * 60e3) out[s] = c.bars; else need.push(s); }
   for (let i = 0; i < need.length; i += 8) {
@@ -1417,7 +1421,7 @@ function openSettings() {
   $('#sSave').onclick = () => {
     const keyChanged = $('#sKey').value.trim() !== s.tdKey;
     Object.assign(s, { tdKey: $('#sKey').value.trim(), tempLow: +$('#sTL').value, tempHigh: +$('#sTH').value, whaleN: +$('#sWN').value, whaleMin: +$('#sWM').value, exHft: $('#sHft').checked, color: $('#sCol').value, theme: $('#sTheme').value, fs: $('#sFs').value, ma50Vol: +$('#sMaVol').value });
-    loadMa50().catch(() => {});
+    loadMa50().catch(() => {}); loadMa50u().catch(() => {});
     saveSet(); applyDisplay(); closeModal(); toast('已儲存');
     if (state.whale) state.whale.t = 0;
     renderAllViews(); if (keyChanged) loadUS();
@@ -2565,35 +2569,66 @@ function ma50Act(L) {
   if (L.up && !L.inTrend) return ['等平均K', 'warn', '站上均線，平均K 還沒收漲'];
   return ['空手', 'flat', '在 50 日線下方'];
 }
-function ma50Row(r) {
+function ma50Row(r, kind) {
   const L = r.L, [a, c, d] = ma50Act(L), dist = (L.c / L.ma - 1) * 100;
-  return `<div class="row" data-coin="${esc(r.id)}"><div class="nm"><b>${esc(r.sym)} <span class="act ${c}">${a}</span> <span class="note">${esc(d)}</span></b>
-    <span>離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'}</span></div>
-    <div class="px num"><div>${fmt.price(L.c)}</div><div class="mute">#${r.rank || '—'}</div><div style="margin-top:4px">${tvBtn('c', r.sym)}</div></div></div>`;
+  return `<div class="row" ${kind === 'u' ? `data-us="${esc(r.sym)}"` : `data-coin="${esc(r.id)}"`}><div class="nm"><b>${esc(r.sym)} <span class="act ${c}">${a}</span> <span class="note">${esc(d)}</span>${r.stale ? ' <span class="note" style="color:var(--accent)">資料未更新</span>' : ''}</b>
+    <span>${kind === 'u' && r.name ? esc(r.name.replace(/\s+(Common Stock|Class [A-Z].*|Ordinary Shares.*|American Depositary.*|Capital Stock)$/i, '')) + ' · ' : ''}離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'}</span></div>
+    <div class="px num"><div>${fmt.price(L.c)}</div><div class="mute">#${r.rank || '—'}</div><div style="margin-top:4px">${tvBtn(kind, r.sym)}</div></div></div>`;
 }
+let ma50View = 'c';
 function renderMa50() {
   const el = $('#ma50Card'); if (!el) return;
-  const M = state.ma50;
-  if (!M) { el.innerHTML = `<div class="empty">${state.ma50err ? esc(state.ma50err) : '<span class="spin">⟳</span> 計算中…'}</div>`; return; }
+  const kind = ma50View, M = kind === 'u' ? state.ma50u : state.ma50, err = kind === 'u' ? state.ma50uErr : state.ma50err;
+  const seg = `<div class="seg" id="ma50Seg" style="margin-bottom:8px"><button data-v="c" class="${kind === 'c' ? 'on' : ''}">加密前 50</button><button data-v="u" class="${kind === 'u' ? 'on' : ''}">美股前 50</button></div>`;
+  if (!M) { el.innerHTML = seg + `<div class="empty">${err ? esc(err) : '<span class="spin">⟳</span> 計算中…'}</div>`; return; }
   const ok = M.rows.filter(r => !r.miss), miss = M.rows.filter(r => r.miss);
   const G = (f) => ok.filter(r => f(r.L));
   const buy = G(L => L.enter), sell = G(L => L.exitAll), adj = G(L => L.adjust), hold = G(L => !L.enter && !L.exitAll && !L.adjust && L.held > 0), wait = G(L => !L.held && L.up && !L.inTrend && !L.enter);
   const flat = ok.length - buy.length - sell.length - adj.length - hold.length - wait.length;
   const d = M.barT ? new Date(M.barT * 1000) : null, ds = d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}` : '—';
-  const grp = (title, L, open) => L.length ? `<details ${open ? 'open' : ''} style="margin-top:8px"><summary style="cursor:pointer"><b>${title}</b> <span class="note">${L.length} 檔</span></summary>${L.map(ma50Row).join('')}</details>` : '';
-  // 回測
+  const nx = d ? new Date(M.barT * 1000 + 864e5) : null;
+  const grp = (title, L, open) => L.length ? `<details ${open ? 'open' : ''} style="margin-top:8px"><summary style="cursor:pointer"><b>${title}</b> <span class="note">${L.length} 檔</span></summary>${L.map(r => ma50Row(r, kind)).join('')}</details>` : '';
   const S = ok.filter(r => r.st), med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  const yrs = S.length ? med(S.map(r => r.st.days)) / (kind === 'u' ? 252 : 365) : 0;
   const beat = S.filter(r => r.st.sys > r.st.hold).length, lessDD = S.filter(r => r.st.sysDD > r.st.holdDD).length;
   const bt = S.length ? `<details style="margin-top:10px"><summary class="note" style="cursor:pointer">回測：這 ${S.length} 檔用同一套規則跑過去的資料（展開看每檔）</summary>
-    <div class="note" style="margin-top:6px">中位數：系統報酬 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sys)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.hold)), 0)}；最大回撤 系統 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sysDD)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.holdDD)), 0)}。報酬贏過一直持有 ${beat}/${S.length} 檔，回撤比較小 ${lessDD}/${S.length} 檔。已扣手續費 0.1%。每檔資料長度不同（多數約 2.5 年），而且只回測「現在」的前 50 名，會高估表現（倖存者偏差），只能當參考。</div>
-    <table style="margin-top:6px"><thead><tr><th>幣</th><th>系統</th><th>持有</th><th>系統回撤</th><th>持有回撤</th><th>次數</th></tr></thead><tbody>
-    ${[...S].sort((a, b) => (b.st.sys - b.st.hold) - (a.st.sys - a.st.hold)).map(r => `<tr><td>${esc(r.sym)} <span class="mute">${Math.round(r.st.days / 30)}月</span></td><td class="num ${cls(r.st.sys)}">${fmt.pct(r.st.sys, 0)}</td><td class="num ${cls(r.st.hold)}">${fmt.pct(r.st.hold, 0)}</td><td class="num">${fmt.pct(r.st.sysDD, 0)}</td><td class="num">${fmt.pct(r.st.holdDD, 0)}</td><td class="num">${r.st.trades}</td></tr>`).join('')}</tbody></table></details>` : '';
-  el.innerHTML = `<div class="note">判斷用 <b style="color:var(--text)">${ds}</b> 的日線收盤（台北 ${d ? `${new Date(M.barT * 1000 + 864e5).getMonth() + 1}/${new Date(M.barT * 1000 + 864e5).getDate()}` : ''} 早上 8:00 收盤）· 市值前 50 名（不含穩定幣）· 目標年化波動 ${M.tv}%</div>
+    <div class="note" style="margin-top:6px">中位數：系統報酬 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sys)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.hold)), 0)}；最大回撤 系統 <b style="color:var(--text)">${fmt.pct(med(S.map(r => r.st.sysDD)), 0)}</b>、一直持有 ${fmt.pct(med(S.map(r => r.st.holdDD)), 0)}。報酬贏過一直持有 ${beat}/${S.length} 檔，回撤比較小 ${lessDD}/${S.length} 檔。已扣手續費 0.1%。資料長度中位數約 ${yrs.toFixed(1)} 年；只回測「現在」的前 50 名，會高估表現（倖存者偏差），只能當參考。</div>
+    <table style="margin-top:6px"><thead><tr><th>${kind === 'u' ? '股' : '幣'}</th><th>系統</th><th>持有</th><th>系統回撤</th><th>持有回撤</th><th>次數</th></tr></thead><tbody>
+    ${[...S].sort((a, b) => (b.st.sys - b.st.hold) - (a.st.sys - a.st.hold)).map(r => `<tr><td>${esc(r.sym)} <span class="mute">${Math.round(r.st.days / (kind === 'u' ? 21 : 30))}月</span></td><td class="num ${cls(r.st.sys)}">${fmt.pct(r.st.sys, 0)}</td><td class="num ${cls(r.st.hold)}">${fmt.pct(r.st.hold, 0)}</td><td class="num">${fmt.pct(r.st.sysDD, 0)}</td><td class="num">${fmt.pct(r.st.holdDD, 0)}</td><td class="num">${r.st.trades}</td></tr>`).join('')}</tbody></table></details>` : '';
+  const head = kind === 'u'
+    ? `判斷用 <b style="color:var(--text)">${ds}</b> 的美股日線收盤（台北 ${nx ? `${nx.getUTCMonth() + 1}/${nx.getUTCDate()}` : ''} 清晨收盤）· 美國上市市值前 50 名（含 TSM 等 ADR）· 目標年化波動 ${M.tv}%${M.updated ? ` · 資料抓取於 ${new Date(M.updated).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}`
+    : `判斷用 <b style="color:var(--text)">${ds}</b> 的日線收盤（台北 ${nx ? `${nx.getMonth() + 1}/${nx.getDate()}` : ''} 早上 8:00 收盤）· 市值前 50 名（不含穩定幣）· 目標年化波動 ${M.tv}%`;
+  el.innerHTML = seg + `<div class="note">${head}</div>
     ${!buy.length && !sell.length && !adj.length ? '<div class="note" style="margin-top:8px;color:var(--text)">今天沒有買進、賣出或調整的訊號，照原本的部位不動。</div>' : ''}
     ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調整倉位', adj, true)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}
     <div class="note" style="margin-top:8px">空手（在 50 日線下方）${flat} 檔${miss.length ? ` · 抓不到日線：${miss.map(r => esc(r.sym)).join('、')}` : ''}</div>
     ${bt}
-    <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。</div>`;
+    <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。${kind === 'u' ? '美股數據每個交易日收盤後（台北清晨 6:40 左右）由 GitHub 排程從 Yahoo 抓一次；波動率年化方式和你的指標一樣用 √365。' : ''}</div>`;
+}
+let ma50uBusy = false;
+async function loadMa50u(force) {
+  if (ma50uBusy) return;
+  const tv = state.set.ma50Vol || 40;
+  ma50uBusy = true;
+  try {
+    const j = await getJSON('https://raw.githubusercontent.com/Zac9319/invest-radar/data/us50.json?h=' + Math.floor(Date.now() / (force ? 6e4 : 18e5)), force ? 6e4 : 18e5);
+    if (!(force || !state.ma50u || state.ma50u.updated !== j.updated || state.ma50u.tv !== tv)) { state.ma50u.at = Date.now(); ma50uBusy = false; return renderMa50(); }
+    const rows = (j.list || []).map(x => {
+      const bars = x.t.map((t, i) => ({ t: t * 86400, o: x.o[i], h: x.h[i], l: x.l[i], c: x.c[i] }));
+      if (bars.length < MA50.maLen + 2) return { id: x.sym, sym: x.sym, rank: x.rank, miss: true };
+      (state.us50bars = state.us50bars || {})[x.sym] = bars;
+      const run = ma50Run(bars, tv);
+      return { id: x.sym, sym: x.sym, name: x.name, rank: x.rank, stale: x.stale, L: run[run.length - 1], st: ma50Stats(bars, run) };
+    });
+    (j.fails || []).filter(s => !rows.some(r => r.sym === s)).forEach(s => rows.push({ id: s, sym: s, miss: true }));
+    const ok = rows.filter(r => !r.miss);
+    state.ma50u = { tv, updated: j.updated, at: Date.now(), rows, barT: ok.length ? Math.max(...ok.map(r => r.L.t)) : null };
+    delete state.ma50uErr;
+    const buy = ok.filter(r => r.L.enter).map(r => r.sym), sell = ok.filter(r => r.L.exitAll).map(r => r.sym);
+    if (buy.length || sell.length) notify('📈 美股 50 日均線系統：今日訊號', [buy.length ? '買進 ' + buy.join('、') : '', sell.length ? '賣出 ' + sell.join('、') : ''].filter(Boolean).join('；'), 'ma50u:' + state.ma50u.barT);
+  } catch (e) { state.ma50uErr = /404/.test(e.message) ? '美股數據還在準備，GitHub 排程第一次跑完後就會出現（約幾分鐘）' : '美股數據讀取失敗：' + e.message; }
+  ma50uBusy = false;
+  renderMa50();
 }
 
 /* ================= 重大經濟數據 ================= */
@@ -2720,7 +2755,7 @@ async function loadAll(force) {
   if (currentTab === 'scan' && scrView === 'whale') loadWhales(force);
   hlCtx('xyz').then(x => { state.hlx = x; }).catch(() => {});
   loadScreener('c', force).then(() => loadScreener('u', force)).then(checkAlerts); loadEarnings(); fillUsFromHL();
-  loadMa50(force).catch(() => {});
+  loadMa50(force).catch(() => {}); loadMa50u(force).catch(() => {});
   loadEco(force).catch(() => {});
   loadNews(force).catch(e => { state.errors.news = '新聞讀取失敗：' + e.message; renderNews(); });
   checkAlerts();
@@ -2750,7 +2785,9 @@ document.addEventListener('click', e => {
   if (p) return planAction(p.dataset.pact, p.dataset.id);
   const ns = e.target.closest('#newsSeg button,#newsSeg2 button');
   if (ns) { newsView = ns.dataset.v; renderNews(); if (currentTab === 'market') renderMarket(); return; }
-  if (e.target.closest('#ma50Re')) { toast('重新計算今日訊號…'); loadMa50(true); return; }
+  const ms = e.target.closest('#ma50Seg button');
+  if (ms) { ma50View = ms.dataset.v; renderMa50(); if (ma50View === 'u' && !state.ma50u) loadMa50u(); return; }
+  if (e.target.closest('#ma50Re')) { toast('重新計算今日訊號…'); if (ma50View === 'u') loadMa50u(true); else loadMa50(true); return; }
   if (e.target.closest('#newsRefresh')) { toast('更新新聞…'); loadNews(true); return; }
   const nc = e.target.closest('[data-newscoin]');
   if (nc) { const S = nc.dataset.newscoin, m = (state.markets || []).find(x => x.symbol.toUpperCase() === S) || state.wl.crypto.find(x => x.sym.toUpperCase() === S); if (m) { closeModal(); openDetail('coin', m.id); } return; }
@@ -2808,7 +2845,7 @@ goTab(startTab);
 renderAllViews();
 loadAll();
 setInterval(() => { if (!document.hidden) loadAll(); }, 5 * 60e3);
-setInterval(() => { if (!document.hidden) { renderSession(); renderEco(); ecoAlerts(); if (state.ma50 && state.ma50.day !== dayStartUTC()) loadMa50(); if (Date.now() - (state.news?.at || 0) > 10 * 60e3) loadNews().catch(() => {}); } }, 30e3);
+setInterval(() => { if (!document.hidden) { renderSession(); renderEco(); ecoAlerts(); if (state.ma50 && state.ma50.day !== dayStartUTC()) loadMa50(); if (state.ma50u && Date.now() - state.ma50u.at > 30 * 60e3) loadMa50u(); if (Date.now() - (state.news?.at || 0) > 10 * 60e3) loadNews().catch(() => {}); } }, 30e3);
 setInterval(() => { if (!document.hidden) { fetchMarkets().then(d => { state.markets = d; checkAlerts(); }).catch(() => {}); hlCtx('xyz').then(x => { state.hlx = x; }).catch(() => {}); } }, 60e3);
 try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
 </script>
