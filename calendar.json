@@ -1,45 +1,5 @@
 [
 {
-"title": "NFIB Small Business Index",
-"country": "USD",
-"date": "2026-12-08T06:00:00-05:00",
-"impact": "Low",
-"forecast": "98.0",
-"previous": "97.8"
-},
-{
-"title": "ADP Weekly Employment Change",
-"country": "USD",
-"date": "2026-12-08T08:15:00-05:00",
-"impact": "Low",
-"forecast": "",
-"previous": "16.5K"
-},
-{
-"title": "Revised Nonfarm Productivity q/q",
-"country": "USD",
-"date": "2026-12-08T08:30:00-05:00",
-"impact": "Low",
-"forecast": "4.5%",
-"previous": "3.6%"
-},
-{
-"title": "Revised Unit Labor Costs q/q",
-"country": "USD",
-"date": "2026-12-08T08:30:00-05:00",
-"impact": "Low",
-"forecast": "-1.4%",
-"previous": "-0.7%"
-},
-{
-"title": "Trade Balance",
-"country": "USD",
-"date": "2026-12-08T08:30:00-05:00",
-"impact": "Low",
-"forecast": "-119.3B",
-"previous": "-105.0B"
-},
-{
 "title": "Treasury Sec Bessent Speaks",
 "country": "USD",
 "date": "2026-12-08T09:30:00-05:00",
