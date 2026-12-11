@@ -1,37 +1,5 @@
 [
 {
-"title": "Federal Funds Rate",
-"country": "USD",
-"date": "2026-12-09T14:00:00-05:00",
-"impact": "High",
-"forecast": "4.25%",
-"previous": "4.00%"
-},
-{
-"title": "FOMC Economic Projections",
-"country": "USD",
-"date": "2026-12-09T14:00:00-05:00",
-"impact": "High",
-"forecast": "",
-"previous": ""
-},
-{
-"title": "FOMC Statement",
-"country": "USD",
-"date": "2026-12-09T14:00:00-05:00",
-"impact": "High",
-"forecast": "",
-"previous": ""
-},
-{
-"title": "FOMC Press Conference",
-"country": "USD",
-"date": "2026-12-09T14:30:00-05:00",
-"impact": "High",
-"forecast": "",
-"previous": ""
-},
-{
 "title": "Core CPI m/m",
 "country": "USD",
 "date": "2026-12-10T08:30:00-05:00",
