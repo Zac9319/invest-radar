@@ -1,45 +1,5 @@
 [
 {
-"title": "Core CPI m/m",
-"country": "USD",
-"date": "2026-12-10T08:30:00-05:00",
-"impact": "High",
-"forecast": "0.2%",
-"previous": "0.3%"
-},
-{
-"title": "Core CPI y/y",
-"country": "USD",
-"date": "2026-12-10T08:30:00-05:00",
-"impact": "High",
-"forecast": "2.9%",
-"previous": "2.6%"
-},
-{
-"title": "CPI m/m",
-"country": "USD",
-"date": "2026-12-10T08:30:00-05:00",
-"impact": "High",
-"forecast": "-0.1%",
-"previous": "0.4%"
-},
-{
-"title": "CPI y/y",
-"country": "USD",
-"date": "2026-12-10T08:30:00-05:00",
-"impact": "High",
-"forecast": "3.7%",
-"previous": "3.7%"
-},
-{
-"title": "Unemployment Claims",
-"country": "USD",
-"date": "2026-12-10T08:30:00-05:00",
-"impact": "Low",
-"forecast": "192K",
-"previous": "181K"
-},
-{
 "title": "Natural Gas Storage",
 "country": "USD",
 "date": "2026-12-10T10:30:00-05:00",
