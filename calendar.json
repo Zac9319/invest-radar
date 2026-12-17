@@ -1,45 +1,5 @@
 [
 {
-"title": "ADP Weekly Employment Change",
-"country": "USD",
-"date": "2026-12-15T08:15:00-05:00",
-"impact": "Low",
-"forecast": "",
-"previous": "9.0K"
-},
-{
-"title": "Core PPI m/m",
-"country": "USD",
-"date": "2026-12-15T08:30:00-05:00",
-"impact": "High",
-"forecast": "0.2%",
-"previous": "0.3%"
-},
-{
-"title": "PPI m/m",
-"country": "USD",
-"date": "2026-12-15T08:30:00-05:00",
-"impact": "High",
-"forecast": "-0.1%",
-"previous": "0.3%"
-},
-{
-"title": "Empire State Manufacturing Index",
-"country": "USD",
-"date": "2026-12-15T08:30:00-05:00",
-"impact": "Low",
-"forecast": "10.4",
-"previous": "7.8"
-},
-{
-"title": "FOMC Member Bowman Speaks",
-"country": "USD",
-"date": "2026-12-15T10:00:00-05:00",
-"impact": "Low",
-"forecast": "",
-"previous": ""
-},
-{
 "title": "FOMC Member Williams Speaks",
 "country": "USD",
 "date": "2026-12-15T13:15:00-05:00",
