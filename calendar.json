@@ -1,29 +1,5 @@
 [
 {
-"title": "FOMC Member Williams Speaks",
-"country": "USD",
-"date": "2026-12-15T13:15:00-05:00",
-"impact": "Low",
-"forecast": "",
-"previous": ""
-},
-{
-"title": "TIC Long-Term Purchases",
-"country": "USD",
-"date": "2026-12-15T16:00:00-05:00",
-"impact": "Low",
-"forecast": "164.2B",
-"previous": "155.3B"
-},
-{
-"title": "API Weekly Statistical Bulletin",
-"country": "USD",
-"date": "2026-12-15T16:30:00-05:00",
-"impact": "Low",
-"forecast": "",
-"previous": ""
-},
-{
 "title": "Core Retail Sales m/m",
 "country": "USD",
 "date": "2026-12-16T08:30:00-05:00",
