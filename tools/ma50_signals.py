@@ -46,16 +46,20 @@ def plan(x, rs):
             f"建議部位 {notional:,.0f} 美金（約 {notional/EQ:.1f} 倍槓桿，觸停損約虧 {notional*dist:,.0f} 美金＝帳戶 {notional*dist/EQ*100:.1f}%）｜"
             f"策略目標倉位 {r['tgt']*100:.0f}%｜年化波動 {(r['vol'] or 0)*100:.0f}%｜20 日漲跌 {ch20:+.1f}%｜高於 SMA50 {(entry/r['ma']-1)*100:+.1f}%")
 
-def check(url, label):
+def check(url, label, max_age):
+    # K 線停更守門（天天㉓／皮皮⑩：XMR 停在 2024-02-20 仍被當新資料）：最後一根比今天（UTC）舊超過 max_age 天就不出訊號
+    today = datetime.datetime.now(datetime.timezone.utc).date()
     try:
         d = json.load(urllib.request.urlopen(url, timeout=30))
     except Exception as e:
         print(f"[{label}] 讀不到資料：{e}"); return
-    upd = d.get('updated', '?'); hits = []
+    upd = d.get('updated', '?'); hits = []; skipped = []
     for x in d.get('list', []):
         if len(x.get('c', [])) < 80: continue
         rs = run(x['o'], x['h'], x['l'], x['c']); r = rs[-1]
         day = datetime.date(1970, 1, 1) + datetime.timedelta(days=x['t'][-1])
+        if (today - day).days > max_age:
+            skipped.append(f"{x['sym']}（{day}）"); continue
         tag = '買進' if r['enter'] else '全部賣出' if r['exit'] else ('加碼' if r['add'] else '減碼') if r['adj'] else None
         if not tag: continue
         line = f"{tag} {x['sym']}（K棒日 {day}{'，舊資料' if x.get('stale') else ''}）"
@@ -64,7 +68,8 @@ def check(url, label):
         hits.append(line)
     print(f"[{label}] 資料更新 {upd}，共 {len(d.get('list', []))} 檔，訊號 {len(hits)} 個（帳戶 {EQ:,.0f} 美金，每筆風險 1%）")
     for s in hits: print('  ' + s)
+    if skipped: print(f"  K 線停更超過 {max_age} 天、不出訊號：{'、'.join(skipped)}")
 
 base = 'https://raw.githubusercontent.com/Zac9319/invest-radar/'
-check(base + 'data-crypto/crypto50.json', '加密前50')
-check(base + 'data/us50.json', '美股前50')
+check(base + 'data-crypto/crypto50.json', '加密前50', 3)  # 加密 24 小時交易，昨天的 K 應該要有
+check(base + 'data/us50.json', '美股前50', 5)  # 美股含週末＋休市（如 12-24 後接聖誕、週末）
