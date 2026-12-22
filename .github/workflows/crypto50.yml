@@ -1,0 +1,120 @@
+name: 更新加密前50日線
+on:
+  schedule:
+    - cron: '5 0 * * *'    # 台北 08:05，日線收盤後
+    - cron: '35 2 * * *'   # GitHub 排程常延遲，補跑一次
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/crypto50.yml']
+permissions:
+  contents: write
+concurrency: crypto50
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 抓取市值前 50 與已收盤日線
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import json, urllib.request, time, datetime, os, re
+          UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'application/json'}
+          def get(url, tries=3, body=None):
+              err = None
+              for i in range(tries):
+                  try:
+                      h = dict(UA)
+                      if body is not None: h['Content-Type'] = 'application/json'
+                      req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=h)
+                      return json.load(urllib.request.urlopen(req, timeout=30))
+                  except Exception as e:
+                      err = e; time.sleep(2 + 3 * i)
+              raise err
+          STABLE = re.compile(r'usd|dai|fdusd|tusd|pyusd|eurc|usde|usds', re.I)
+          WRAP = re.compile(r'wrapped|staked|bridged|restaked|liquid|wbtc|weth|cbbtc|steth|weeth|rseth|wbeth', re.I)
+          FALLBACK = ['BTC','ETH','XRP','BNB','SOL','TRX','DOGE','ADA','HYPE','LINK','BCH','XLM','SUI','AVAX','LTC','HBAR','SHIB','TON','DOT','XMR','UNI','CRO','MNT','AAVE','NEAR','PEPE','APT','ICP','ETC','ONDO','TAO','ENA','POL','ALGO','ATOM','KAS','ARB','FIL','RENDER','VET','WLD','SEI','JUP','OP','INJ','TIA','STX','IMX','GRT','BONK','FET','QNT','CRV','LDO','ZEC']
+          old = {}
+          try:
+              o = get('https://raw.githubusercontent.com/%s/data-crypto/crypto50.json' % os.environ['REPO'], 1)
+              old = {x['sym']: x for x in o.get('list', [])}
+          except Exception as e:
+              print('no previous data:', e)
+          src = 'coingecko'
+          try:
+              m = get('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=7d,30d')
+              def keep(x):
+                  sym, name, cid = x['symbol'], x['name'], x['id']
+                  p30 = x.get('price_change_percentage_30d_in_currency'); p7 = x.get('price_change_percentage_7d_in_currency')
+                  if abs((x.get('current_price') or 0) - 1) < 0.03 and STABLE.search(sym + name): return False
+                  if STABLE.search(sym) and abs(p30 or 0) < 3: return False
+                  if WRAP.search(cid + ' ' + name): return False
+                  if re.fullmatch(r'xaut|paxg|figr_heloc', sym, re.I): return False
+                  if abs(p30 if p30 is not None else 9) < 3 and abs(p7 if p7 is not None else 9) < 1.5: return False
+                  return True
+              top = [{'sym': x['symbol'].upper(), 'name': x['name'], 'id': x['id'], 'cap': x.get('market_cap')} for x in m if keep(x)][:50]
+              if len(top) < 40: raise ValueError('too few coins')
+          except Exception as e:
+              print('coingecko failed, using fallback list:', e)
+              src = 'fallback'
+              top = [{'sym': s, 'name': s, 'id': None, 'cap': None} for s in FALLBACK[:50]]
+          today = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date(1970, 1, 1)).days
+          def closed(bars):  # 只留 UTC 今天以前（台北 08:00 前）已收盤的 K
+              bars = sorted({b[0]: b for b in bars if b[0] < today}.values())
+              return bars[-420:]
+          def bybit(sym):
+              for cat, s, k in (('spot', sym, 1), ('linear', sym, 1), ('linear', '1000' + sym, 1000)):
+                  try:
+                      r = get('https://api.bybit.com/v5/market/kline?category=%s&symbol=%sUSDT&interval=D&limit=1000' % (cat, s), 1)
+                      lst = (r.get('result') or {}).get('list') or []
+                      if len(lst) > 80:
+                          return [[int(x[0]) // 86400000, float(x[1]) / k, float(x[2]) / k, float(x[3]) / k, float(x[4]) / k] for x in lst]
+                  except Exception: pass
+          def binance(sym):
+              r = get('https://data-api.binance.vision/api/v3/klines?symbol=%sUSDT&interval=1d&limit=1000' % sym, 1)
+              if len(r) > 80: return [[int(x[0]) // 86400000, float(x[1]), float(x[2]), float(x[3]), float(x[4])] for x in r]
+          def hyper(sym):
+              now = int(time.time() * 1000)
+              r = get('https://api.hyperliquid.xyz/info', 1, {'type': 'candleSnapshot', 'req': {'coin': sym, 'interval': '1d', 'startTime': now - 1000 * 86400000, 'endTime': now}})
+              if isinstance(r, list) and len(r) > 80: return [[int(x['t']) // 86400000, float(x['o']), float(x['h']), float(x['l']), float(x['c'])] for x in r]
+          def cryptocompare(sym):
+              r = get('https://min-api.cryptocompare.com/data/v2/histoday?fsym=%s&tsym=USD&limit=1000' % sym, 1)
+              d = [x for x in ((r.get('Data') or {}).get('Data') or []) if x.get('close')]
+              if len(d) > 80: return [[int(x['time']) // 86400, x['open'], x['high'], x['low'], x['close']] for x in d]
+          rd = lambda v: float('%.6g' % v)
+          out, fails, ksrc = [], [], {}
+          for i, x in enumerate(top):
+              s = x['sym']; bars = None; used = None
+              for name, fn in (('bybit', bybit), ('binance', binance), ('hyperliquid', hyper), ('cryptocompare', cryptocompare)):
+                  try:
+                      b = fn(s)
+                      if b:
+                          b = closed(b)
+                          if len(b) >= 60: bars, used = b, name; break
+                  except Exception: pass
+              if bars:
+                  ksrc[used] = ksrc.get(used, 0) + 1
+                  out.append({'sym': s, 'name': x['name'], 'id': x['id'], 'cap': x['cap'], 'rank': i + 1, 'ksrc': used, 'lastBar': bars[-1][0],
+                              't': [b[0] for b in bars], 'o': [rd(b[1]) for b in bars], 'h': [rd(b[2]) for b in bars], 'l': [rd(b[3]) for b in bars], 'c': [rd(b[4]) for b in bars]})
+              else:
+                  print('fail', s); fails.append(s)
+                  if s in old:
+                      o = dict(old[s]); o['rank'] = i + 1; o['stale'] = True; out.append(o)
+              time.sleep(0.3)
+          fresh = len(out) - sum(1 for x in out if x.get('stale'))
+          if fresh < 30:
+              raise SystemExit('too few fresh symbols (%d), keep previous file' % fresh)
+          json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'src': src, 'ksrc': ksrc, 'fails': fails, 'list': out}, open('out/crypto50.json', 'w'), separators=(',', ':'))
+          print('symbols', len(out), 'fresh', fresh, 'fails', fails, 'src', src, 'ksrc', ksrc)
+          PY
+      - name: 推到 data-crypto 分支（只保留最新一份，不碰 data 分支）
+        run: |
+          cd out
+          git init -q
+          git checkout -q -b data-crypto
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crypto50.json
+          git commit -qm "加密前50日線"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-crypto
