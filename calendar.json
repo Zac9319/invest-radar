@@ -68,7 +68,7 @@
 "country": "USD",
 "date": "2026-12-23T08:30:00-05:00",
 "impact": "Low",
-"forecast": "-0.5%",
+"forecast": "-0.7%",
 "previous": "0.2%"
 },
 {
@@ -100,7 +100,7 @@
 "country": "USD",
 "date": "2026-12-23T10:30:00-05:00",
 "impact": "Low",
-"forecast": "",
+"forecast": "-0.9M",
 "previous": "-2.1M"
 },
 {
@@ -108,7 +108,7 @@
 "country": "USD",
 "date": "2026-12-23T12:00:00-05:00",
 "impact": "Low",
-"forecast": "",
+"forecast": "-100B",
 "previous": "-55B"
 },
 {
