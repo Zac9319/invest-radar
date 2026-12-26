@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#0b0f17">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" media="print" onload="this.media='all'">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="投資雷達">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>投資雷達 Pro · 加密貨幣 × 美股</title>
-<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script defer src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" onload="window.dispatchEvent(new Event('lwc-ready'))"></script>
 <style>
 :root{--bg:#0b0f17;--card:#131a26;--card2:#18212f;--line:#243044;--text:#e6ebf2;--mute:#8a97ab;--accent:#f5b942;--blue:#4f8cff;--up:#ef4444;--down:#22c55e;--r:14px;--fs:15px}
 :root.intl{--up:#22c55e;--down:#ef4444}
@@ -243,12 +244,15 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="ticker num" id="ticker"></div>
 </header>
 
+<div id="netBar"></div>
 <main>
 <!-- 今日 -->
 <section class="tab" id="tab-today">
   <div class="card" id="sessionBar"></div>
   <div class="card" id="regimeCard"><div class="empty">計算中…</div></div>
   <div class="alerts" id="lockBanner" style="margin-top:10px"></div>
+  <h2>今天該做的 3 件事 <small>從規則、持倉、訊號、資料新鮮度、重大數據自動排出優先順序</small></h2>
+  <div class="card" id="top3Card"><div class="empty">計算中…</div></div>
   <h2>即時提醒</h2>
   <div class="card" id="liveAlerts"></div>
   <h2>今日訊號 <small>50 日均線＋波動度倉位＋平均K · 加密每天 08:00、美股每個交易日收盤後更新</small><span class="sp"></span><button class="btn ghost sm" id="ma50Re">⟳</button></h2>
@@ -319,7 +323,7 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="card"><div class="chart" id="tempChart" style="height:240px"></div>
     <div class="legend"><span><i style="background:#f5b942"></i>週期溫度（左軸 0–100）</span><span><i style="background:#8a97ab"></i>BTC 價格（右軸，對數）</span></div></div>
 
-  <h2>五層體檢 <small>每項燈號：偏多＝有利加碼，偏空＝風險升高</small></h2>
+  <h2>五層體檢 <small>每項燈號：偏多＝環境有利，偏空＝風險升高</small></h2>
   <div id="layers"></div>
   <p class="note" style="margin-top:6px">數據：CoinMetrics 社群版、alternative.me、CoinGecko、Bybit、Deribit、DefiLlama、Twelve Data。指標只整理公開數據，不構成投資建議。</p>
 </section>
@@ -370,6 +374,8 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="card" id="expoCard"></div>
   <h2>要處理 <small>持倉出現的出場訊號</small></h2>
   <div class="card" id="todoList"><div class="empty">載入中…</div></div>
+  <h2>持倉 vs 系統訊號 <small>你手上的部位，50 日均線系統怎麼說</small></h2>
+  <div class="card" id="sysVsHold"><div class="empty">載入中…</div></div>
   <h2>交易計畫 <small>先算好風險再下單</small><span class="sp"></span><button class="btn sm" id="newPlanBtn">＋ 新計畫</button></h2>
   <div class="card" id="riskSum"></div>
   <div id="planList"></div>
@@ -387,6 +393,8 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div class="card" id="weekCard"></div>
   <h2>訊號成績單 <small>篩選器 70 分以上的訊號，後來真的有漲（跌）嗎</small></h2>
   <div class="card" id="sigCard"></div>
+  <h2>系統訊號成績單 <small>50 日均線系統（同 08:10 通知）照規則做的結果</small></h2>
+  <div class="card" id="sysSigCard"><div class="empty">載入中…</div></div>
   <h2>交易日誌 <small>全部平倉紀錄統計</small><span class="sp"></span><button class="btn ghost sm" id="csvBtn">匯出 CSV</button></h2>
   <div id="journal"></div>
   <h2>已平倉 <small>最近 30 筆</small></h2>
@@ -468,6 +476,8 @@ async function getJSON(url, ttl = 60e3, persist = false, opt) {
   if (persist) { const c = store.get(k); if (c && now - c.t < ttl) { mem[k] = c; return c.d; } }
   const r = await fetch(url, opt);
   if (!r.ok) throw new Error('HTTP ' + r.status + ' · ' + new URL(url).host);
+  const swAt = +r.headers.get('X-SW-Cached-At'); // sw.js 離線時回傳快取，會帶這個標頭（存檔時間）
+  if (swAt) { (state.swCache = state.swCache || {})[url.split('?')[0]] = swAt; renderNetBar(); }
   const d = await r.json();
   mem[k] = { t: now, d };
   if (persist) store.set(k, mem[k]);
@@ -692,7 +702,7 @@ function findGap(bars) {
 function advice(last, a5, a10, a20, a60, gap) {
   const P = fmt.price; let r;
   if (a60 != null && last < a60) r = { t: '波段結束', c: 'down', n: `跌破季線，反彈壓力 MA20 ${P(a20)}、MA60 ${P(a60)}` };
-  else if (a20 != null && last < a20) r = { t: '轉弱觀察', c: 'warn', n: a60 != null ? `守季線 ${P(a60)}，站回月線 ${P(a20)} 再加碼` : `站回月線 ${P(a20)} 前先觀望` };
+  else if (a20 != null && last < a20) r = { t: '轉弱觀察', c: 'warn', n: a60 != null ? `守季線 ${P(a60)}，站回月線 ${P(a20)} 再考慮進場` : `站回月線 ${P(a20)} 前先觀望` };
   else if (a5 != null && a10 != null && a20 != null && last > a5 && a5 > a10 && a10 > a20) r = { t: '強勢續抱', c: 'up', n: `沿 5 日線走，跌破 MA10 ${P(a10)} 減碼` };
   else if (a20 != null) r = { t: '續抱', c: 'up', n: `守月線 MA20 ${P(a20)}` };
   else r = { t: '資料不足', c: 'flat', n: '' };
@@ -899,7 +909,7 @@ function verdictOf(t, m) {
   const hot = t >= 65, cold = t < 35, up = (m ?? 0) > 0;
   if (cold && up) return '低溫＋資金回流：歷史上較好的加碼環境';
   if (cold) return '低溫但動能偏弱：適合分批定投，不必重押';
-  if (!hot && up) return '中溫、資金向上：續抱，回測支撐再加碼';
+  if (!hot && up) return '中溫、資金向上：續抱，回測支撐不破再考慮進場';
   if (!hot) return '中溫、動能轉弱：控制部位，等待訊號';
   if (up) return '高溫但仍在漲：續抱，開始分批停利';
   return '高溫且動能轉弱：減碼、保護獲利';
@@ -1261,7 +1271,7 @@ function renderHold() {
     const wf = state.whale?.flow?.find(x => x.coin === it.sym.toUpperCase());
     return `<div class="row" data-coin="${esc(it.id)}"><div class="nm"><b>${esc(it.sym.toUpperCase())} ${s?.fresh ? `<span class="act ${s.fresh.c}">${s.fresh.t}</span>` : ''}</b>
       <span>${esc(it.name || '')}${s?.chg5 != null ? ' · 5日 ' + fmt.pct(s.chg5) : ''}${wf ? ` · 🐋 24h 淨${wf.net > 0 ? '買' : '賣'} ${fmt.big(Math.abs(wf.net))}` : ''}</span>
-      ${s ? `<div class="tags">${s.tags.filter(t => t !== s.fresh).slice(0, 4).map(tagHtml).join('')}</div>` : ''}${advHtml(s)}</div>
+      ${s ? `<div class="tags">${s.tags.filter(t => t !== s.fresh).slice(0, 4).map(tagHtml).join('')}</div>` : ''}${advHtml(s)}${unlockHtml(it.sym)}</div>
       <div class="px num"><div>${fmt.price(p.px)}</div><div class="${cls(p.ch)}">${fmt.pct(p.ch)}</div>${plHtml(pl)}<div class="flex" style="justify-content:flex-end;gap:4px;margin-top:4px">${tvBtn('c', it.sym)}<button class="btn ghost sm" data-edit="${esc(k)}">編輯</button></div></div></div>`;
   });
   $('#holdCrypto').innerHTML = cr.join('') || '<div class="empty">還沒有加密貨幣，按「＋ 加入」</div>';
@@ -1271,10 +1281,11 @@ function renderHold() {
     if (todoOf(s, !!pl)) { todo++; todoRows.push({ kind: 'us', key: sym, name: sym, s, pl }); }
     return `<div class="row" data-us="${esc(sym)}"><div class="nm"><b>${esc(sym)} ${s?.fresh ? `<span class="act ${s.fresh.c}">${s.fresh.t}</span>` : ''}</b>
       <span>${s ? '5日 ' + fmt.pct(s.chg5) + ' · 20日 ' + fmt.pct(s.chg20) : esc(err || (state.set.tdKey ? '載入中…' : '需要 Twelve Data API key'))}</span>
-      ${s ? `<div class="tags">${s.tags.filter(t => t !== s.fresh).slice(0, 4).map(tagHtml).join('')}</div>` : ''}${advHtml(s)}</div>
+      ${s ? `<div class="tags">${s.tags.filter(t => t !== s.fresh).slice(0, 4).map(tagHtml).join('')}</div>` : ''}${advHtml(s)}${state.hold[k] && state.hold[k].qty > 0 ? earnExitHtml(sym) : ''}</div>
       <div class="px num"><div>${s ? '$' + s.last.toFixed(2) : '—'}</div><div class="${cls(s?.chg1)}">${s ? fmt.pct(s.chg1) : ''}</div>${plHtml(pl)}<div class="flex" style="justify-content:flex-end;gap:4px;margin-top:4px">${tvBtn('u', sym)}<button class="btn ghost sm" data-edit="${esc(k)}">編輯</button></div></div></div>`;
   });
   $('#holdUS').innerHTML = us.join('') || '<div class="empty">還沒有美股</div>';
+  try { renderSysVsHold(); } catch (e) {}
   const btcPx = coinPrice('bitcoin').px;
   const card = (l, v, c) => `<div class="kcard"><div class="l">${l}</div><div class="v num">${v}</div><div class="c">${c}</div></div>`;
   $('#holdSum').innerHTML = tot ? card('持倉總值', fmt.big(tot), btcPx ? `<span class="mute">約 ${(tot / btcPx).toFixed(3)} BTC</span>` : '') +
@@ -1577,6 +1588,38 @@ function calcPlan(p) {
   if (lockState().locked) o.warn.push('今天已達每日最大虧損，建議停手');
   o.ok = true; return o;
 }
+// 交易規則守門（實戰帳戶規則）：每筆風險 ≤1%、槓桿 ≤3 倍、單日虧 3% 停手、淨值從高點回落 10% 暫停新單。違反就不能存成計畫
+const RULE = { risk: 1, lev: 3, day: 3, dd: 10 };
+// 同時持有檔數上限（交易規則第 4 條，2026-12-22 寫進規則；依據天天㉑：美股、加密都是 10 檔最穩）。守門開著時，滿 10 檔就不能再開新倉
+const MAX_POS = 10;
+// 美股財報前不新進場（交易規則第 5 條，2026-12-22 寫進規則；依據天天⑭）：距財報反應日 ≤10 個交易日就擋。只對 earnings.json 官方確認的日期擋，預估日只提醒
+const EARN_PRE = 10;
+function earnBlock(sym, kind) { // 回傳 { block: 擋下原因, warn: 只提醒 }
+  if (kind !== 'u' || !sym || typeof earnInfo !== 'function') return {};
+  const E = earnInfo(sym); if (!E || E.n > EARN_PRE) return {};
+  const t = `${sym} 下次財報 ${mdTxt(E.date)}${E.time === 'amc' ? ' 盤後' : E.time === 'bmo' ? ' 盤前' : ''}，距反應日只剩 ${E.n} 個交易日`;
+  return E.confirmed ? { block: `${t}（官方確認）：交易規則第 5 條，財報前 ${EARN_PRE} 個交易日不新進場` } : { warn: `${t}（預估日、未確認）：若官方確認落在 ${EARN_PRE} 個交易日內就不能新進場，先查公司 IR` };
+}
+const openCount = () => state.plans.filter(p => p.status === 'open').length;
+const guardOn = () => state.risk.guard !== false;
+function equityState() { // 淨值＝帳戶資金（當作起始資金）＋所有已平倉損益，依平倉時間累加找高點
+  const base = +state.risk.acct || 0; let eq = base, peak = base;
+  state.plans.filter(p => p.status === 'closed' && p.pnl != null).sort((a, b) => (a.closedAt || 0) - (b.closedAt || 0)).forEach(p => { eq += p.pnl; peak = Math.max(peak, eq); });
+  return { eq, peak, dd: peak > 0 ? Math.max(0, (peak - eq) / peak * 100) : 0 };
+}
+function ruleBlocks(q, o) {
+  if (!guardOn()) return [];
+  const b = [], R = state.risk, E = equityState(), A = +R.acct || 0;
+  if (R.riskPct > RULE.risk) b.push(`每筆風險設成 ${R.riskPct}%，超過規則上限 ${RULE.risk}%（帳戶 ${fmt.big(A)} 最多虧 ${fmt.big(A * RULE.risk / 100)}）。請把每筆風險改成 ${RULE.risk}% 以下`);
+  if (q && q.lev > RULE.lev) b.push(`槓桿 ${q.lev} 倍，超過規則上限 ${RULE.lev} 倍`);
+  if (q && openCount() >= MAX_POS) b.push(`已持有 ${openCount()} 檔，達到規則上限 ${MAX_POS} 檔：新的買進訊號先略過，等有部位出場空出位子再補`);
+  if (q) { const EB = earnBlock(q.sym, q.kind); if (EB.block) b.push(EB.block); }
+  if (o && o.notional && E.eq > 0 && o.notional / E.eq > RULE.lev + 1e-9) b.push(`部位價值 ${fmt.big(o.notional)} 是淨值的 ${(o.notional / E.eq).toFixed(1)} 倍，超過 ${RULE.lev} 倍上限：停損太近導致部位太大，請放寬停損或縮小部位（最多 ${fmt.big(E.eq * RULE.lev)}）`);
+  const dp = dayPnl(); if (A > 0 && dp <= -A * RULE.day / 100) b.push(`今天已實現虧損 ${fmt.big(-dp)}，達到單日 ${RULE.day}% 上限，停手到明天`);
+  if (E.dd >= RULE.dd) b.push(`淨值 ${fmt.big(E.eq)} 已從高點 ${fmt.big(E.peak)} 回落 ${E.dd.toFixed(1)}%，達到 ${RULE.dd}% 暫停線：先全面檢討，暫停新單`);
+  return b;
+}
+const blocksHtml = B => B.length ? `<div class="alerts" style="margin-top:8px"><div class="al"><b class="down">⛔ 規則擋下</b><span>${B.map(esc).join('<br>')}</span></div></div>` : '';
 function dayPnl() { return state.plans.filter(p => p.status === 'closed' && p.closedDay === todayKey()).reduce((s, p) => s + (p.pnl || 0), 0); }
 function lockState() { const lim = state.risk.acct * state.risk.dayPct / 100, pnl = dayPnl(); return { pnl, lim, locked: lim > 0 && pnl <= -lim }; }
 function openPlan(pre = {}, bars) {
@@ -1612,16 +1655,20 @@ function openPlan(pre = {}, bars) {
         <span>最多虧損</span><b class="down">${fmt.big(o.riskAmt)}</b><span>需要資金</span><b>${fmt.big(o.margin)}</b>
         <span>停損距離</span><b>${o.stopPct.toFixed(2)}%</b><span>風險報酬比</span><b>${o.rr ? '1 : ' + o.rr.toFixed(1) : '—'}</b>
         ${o.liq ? `<span>估算強平價</span><b>${fmt.price(o.liq)}</b><span></span><b></b>` : ''}</div>
-        ${o.warn.map(w => `<div class="warnl">⚠ ${esc(w)}</div>`).join('')}${checksHtml(preTradeChecks(q, o))}`
-      : `<div class="note">${esc(o.warn[0] || '填入進場價與停損價，就會算出該買多少')}</div>`;
+        ${blocksHtml(ruleBlocks(q, o))}${o.warn.concat(earnBlock(q.sym, q.kind).warn || []).map(w => `<div class="warnl">⚠ ${esc(w)}</div>`).join('')}${checksHtml(preTradeChecks(q, o))}`
+      : `<div class="note">${esc(o.warn[0] || '填入進場價與停損價，就會算出該買多少')}</div>${blocksHtml(ruleBlocks(q, null))}`;
+    const nb = (o.ok ? ruleBlocks(q, o) : ruleBlocks(q, null)).length, sv = $('#pSave');
+    sv.disabled = !!nb; sv.style.opacity = nb ? .45 : ''; sv.textContent = nb ? '⛔ 違反交易規則，不能儲存' : '儲存計畫';
   };
   ['pSym', 'pLev', 'pEntry', 'pStop', 'pTarget', 'pAcct', 'pRisk'].forEach(id => $('#' + id).oninput = upd);
   ['pKind', 'pDir'].forEach(id => $('#' + id).onchange = upd);
   upd();
+  if (!state.earnJ) loadEarnFile().then(() => { if ($('#pOut')) upd(); }).catch(() => {}); // 財報守門要用 earnings.json，還沒載入就先抓
   $('#pSave').onclick = () => {
     const q = read(), o = calcPlan(q);
     if (!q.sym) return toast('請填寫標的');
     if (!o.ok) return toast(o.warn[0] || '請確認價格');
+    const B = ruleBlocks(q, o); if (B.length) return toast('⛔ ' + B[0]);
     state.plans.unshift({ ...q, pid: Date.now().toString(36), qty: o.qty, riskAmt: o.riskAmt, rr: o.rr ?? null, liq: o.liq ?? null, regime: computeRegime()?.label || null, status: 'plan', created: Date.now() });
     savePlans(); closeModal(); goTab('hold'); toast('計畫已儲存');
   };
@@ -1629,7 +1676,7 @@ function openPlan(pre = {}, bars) {
 function planAction(act, pid) {
   const i = state.plans.findIndex(x => x.pid === pid); if (i < 0) return;
   const p = state.plans[i];
-  if (act === 'open') { p.status = 'open'; p.openedAt = Date.now(); }
+  if (act === 'open') { const B = ruleBlocks({ sym: p.sym, kind: p.kind, lev: 1 }, null).filter(x => !/每筆風險/.test(x)); if (B.length) return toast('⛔ ' + B[0]); p.status = 'open'; p.openedAt = Date.now(); } // 計畫轉進場時再檢查一次：檔數上限、財報前、單日停手、回落暫停
   if (act === 'close') {
     const x = +($('#cx-' + pid)?.value);
     if (!(x > 0)) return toast('請先填出場價');
@@ -1647,6 +1694,7 @@ function planCard(p) {
       <span>最多虧損</span><b>${fmt.big(p.riskAmt)}</b><span>報酬比</span><b>${p.rr ? '1 : ' + p.rr.toFixed(1) : '—'}</b>
       ${p.liq ? `<span>估算強平</span><b>${fmt.price(p.liq)}</b><span>建立時燈號</span><b>${esc(p.regime || '—')}</b>` : ''}</div>
     ${p.status !== 'closed' && livePx(p.kind, p.sym) ? (() => { const px = livePx(p.kind, p.sym), ds = (px / p.stop - 1) * 100 * (p.dir === 'long' ? 1 : -1); const up = (px / p.entry - 1) * (p.dir === 'long' ? 1 : -1) * p.qty * p.entry; return `<div style="margin-top:6px;font-size:13px">現價 <b>${fmt.price(px)}</b> · 距停損 <b class="${ds < 1 ? 'down' : ''}">${ds.toFixed(1)}%</b>${p.status === 'open' ? ` · 浮動損益 <b class="${cls(up)}">${fmt.sbig(up)}</b>（${(up / p.riskAmt).toFixed(1)}R）` : ''}</div>`; })() : ''}
+    ${p.kind === 'u' && p.status !== 'closed' && p.sym ? (h => h ? `<div class="note" style="margin-top:6px">${h}</div>` : '')(earnExitHtml(String(p.sym).toUpperCase(), p.status === 'open')) : ''}
     ${p.reason ? `<div class="note" style="margin-top:6px">理由：${esc(p.reason)}</div>` : ''}${p.exit ? `<div class="note">出場條件：${esc(p.exit)}</div>` : ''}
     ${p.status === 'closed' ? `<div style="margin-top:6px;font-size:13px">出場 ${fmt.price(p.exitPx)} · 損益 <b class="${cls(p.pnl)}">${fmt.sbig(p.pnl)}</b>（${p.riskAmt ? (p.pnl / p.riskAmt).toFixed(1) : '—'}R）</div>` : ''}
     <div class="flex" style="margin-top:8px;flex-wrap:wrap">
@@ -1663,7 +1711,9 @@ function renderToday() {
       ${state.set.tdKey ? '' : '<p class="note" style="margin-top:6px">在 ⚙ 設定加上 Twelve Data key 後，會納入 VIX 與 BTC／那斯達克連動。</p>'}`
     : `<div class="empty">${esc(state.errors.chain || '計算中…')}</div>`;
   const L = lockState();
-  $('#lockBanner').innerHTML = L.locked ? `<div class="al"><b class="down">⛔ 停手</b><span>今日已實現虧損 ${fmt.big(-L.pnl)}，達到每日上限 ${fmt.big(L.lim)}。今天不再開新倉。</span></div>` : '';
+  const EQ = equityState();
+  $('#lockBanner').innerHTML = (L.locked ? `<div class="al"><b class="down">⛔ 停手</b><span>今日已實現虧損 ${fmt.big(-L.pnl)}，達到每日上限 ${fmt.big(L.lim)}。今天不再開新倉。</span></div>` : '')
+    + (guardOn() && EQ.dd >= RULE.dd ? `<div class="al"><b class="down">⛔ 暫停新單</b><span>淨值從高點 ${fmt.big(EQ.peak)} 回落 ${EQ.dd.toFixed(1)}%（規則 ${RULE.dd}%），先全面檢討再交易。</span></div>` : '');
   const T = state.todoRows || [];
   $('#todoList').innerHTML = T.length ? T.map(x => `<div class="row" ${x.kind === 'coin' ? `data-coin="${esc(x.key)}"` : `data-us="${esc(x.key)}"`}><div class="nm"><b>${esc(x.name)} ${x.s.fresh ? `<span class="act ${x.s.fresh.c}">${x.s.fresh.t}</span>` : ''}</b>${advHtml(x.s)}</div>
       <div class="px num"><div>${fmt.price(x.s.last)}</div>${x.pl && x.pl.pnl != null ? `<div class="pl ${cls(x.pl.pnl)}">${fmt.sbig(x.pl.pnl)}</div>` : ''}</div></div>`).join('')
@@ -1689,7 +1739,12 @@ function renderToday() {
       <div class="field"><label>每筆最多虧損 %</label><input id="rRisk" type="number" step="0.1" value="${state.risk.riskPct}"></div>
       <div class="field"><label>每日最大虧損 %</label><input id="rDay" type="number" step="0.5" value="${state.risk.dayPct}"></div>
       <div class="field"><label>今日已實現損益</label><div class="num" style="padding:8px 0;font-weight:700"><span class="${cls(L.pnl)}">${fmt.sbig(L.pnl)}</span> <span class="mute" style="font-weight:400;font-size:12px">上限 −${fmt.big(L.lim)}</span></div></div></div>
-    <div class="note">每筆最多虧 ${fmt.big(state.risk.acct * state.risk.riskPct / 100)} · 持倉中 ${open.length} 筆，合計風險 ${fmt.big(openRisk)}（帳戶的 ${state.risk.acct ? (openRisk / state.risk.acct * 100).toFixed(1) : 0}%）</div>`;
+    <div class="note">每筆最多虧 ${fmt.big(state.risk.acct * state.risk.riskPct / 100)} · 持倉中 <b style="display:inline;${open.length >= MAX_POS ? 'color:#ef4444' : ''}">${open.length}/${MAX_POS}</b> 檔，合計風險 ${fmt.big(openRisk)}（帳戶的 ${state.risk.acct ? (openRisk / state.risk.acct * 100).toFixed(1) : 0}%）</div>
+    <div id="effPosLine">${effPosHtml(open)}</div>
+    ${open.length >= MAX_POS ? `<div class="warnl">⚠ 已持有 ${open.length} 檔，達到交易規則上限 ${MAX_POS} 檔：新的買進訊號先略過，等有部位出場空出位子再補</div>` : ''}
+    <label class="note" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="rGuard" style="width:auto" ${guardOn() ? 'checked' : ''}> 交易規則守門：每筆 ≤${RULE.risk}%、槓桿 ≤${RULE.lev} 倍、最多 ${MAX_POS} 檔、美股財報前 ${EARN_PRE} 個交易日不進場、單日虧 ${RULE.day}% 停手、回落 ${RULE.dd}% 暫停</label>
+    ${guardOn() ? (() => { const E = equityState(), B = ruleBlocks(null, null); return `<div class="note">淨值 ${fmt.big(E.eq)} · 高點 ${fmt.big(E.peak)} · 回落 <b class="${E.dd >= RULE.dd * 0.7 ? 'down' : ''}" style="display:inline">${E.dd.toFixed(1)}%</b>（帳戶資金當起始資金，加上已平倉損益）</div>${B.length ? `<div class="warnl">⛔ ${B.map(esc).join('<br>⛔ ')}</div>` : ''}`; })() : ''}`;
+  $('#rGuard').onchange = () => { state.risk.guard = $('#rGuard').checked; saveRisk(); renderToday(); };
   ['rAcct', 'rRisk', 'rDay'].forEach(id => $('#' + id).onchange = () => {
     state.risk.acct = +$('#rAcct').value || 10000; state.risk.riskPct = +$('#rRisk').value || 1; state.risk.dayPct = +$('#rDay').value || 3;
     saveRisk(); $('#rDay').blur(); renderToday();
@@ -1697,6 +1752,7 @@ function renderToday() {
   const list = state.plans.filter(p => p.status !== 'closed');
   $('#planList').innerHTML = list.length ? list.map(planCard).join('')
     : '<div class="card empty" style="margin-top:8px">沒有進行中的計畫。在任一檔的詳細頁按「擬定交易計畫」，或按上方「＋ 新計畫」。平倉後的紀錄在「復盤」。</div>';
+  try { renderTop3(); } catch (e) {}
 }
 
 // Pine Script 產生器
@@ -1975,15 +2031,23 @@ function journalStats() {
   const group = f => { const m = {}; closed.forEach(p => { const k = f(p) || '未標記'; (m[k] = m[k] || []).push(p); }); return Object.entries(m).map(([k, v]) => ({ k, ...agg(v) })).sort((a, b) => b.exp - a.exp); };
   return { all: agg(closed), setup: group(p => p.setup), regime: group(p => p.regime), market: group(p => p.kind === 'u' ? '美股' : '加密') };
 }
+// 復盤統計：依平倉時間排序，算淨值最大回撤（帳戶資金當起點，同交易規則守門）與連續虧損筆數
+function streakStats() {
+  const C = state.plans.filter(p => p.status === 'closed' && p.pnl != null).sort((a, b) => (a.closedAt || 0) - (b.closedAt || 0));
+  let eq = +state.risk.acct || 0, pk = eq, ddPct = 0, ddAmt = 0, cur = 0, maxL = 0;
+  C.forEach(p => { eq += p.pnl; pk = Math.max(pk, eq); if (pk > 0 && (pk - eq) / pk * 100 > ddPct) { ddPct = (pk - eq) / pk * 100; ddAmt = pk - eq; } cur = p.pnl <= 0 ? cur + 1 : 0; maxL = Math.max(maxL, cur); });
+  return { ddPct, ddAmt, maxL, curL: cur };
+}
 function renderJournal() {
   const el = $('#journal'); if (!el) return;
   const J = journalStats(), A = J.all;
   if (!A.n) { el.innerHTML = '<div class="card empty">還沒有平倉紀錄。交易計畫平倉後，這裡會自動統計勝率、賺賠比與期望值。</div>'; return; }
   const card = (l, v, c = '') => `<div class="kcard"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
   const tbl = (title, rows) => `<h2 style="margin-top:12px">${title}</h2><div class="card"><table><thead><tr><th>${title.replace('依', '')}</th><th>筆數</th><th>勝率</th><th>期望值</th><th>損益</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.k)}</td><td class="num">${r.n}</td><td class="num">${r.wr.toFixed(0)}%</td><td class="num ${cls(r.exp)}">${r.exp.toFixed(2)}R</td><td class="num ${cls(r.pnl)}">${fmt.sbig(r.pnl)}</td></tr>`).join('')}</tbody></table></div>`;
-  el.innerHTML = `<div class="grid2">${card('已平倉', A.n + ' 筆')}${card('勝率', A.wr.toFixed(0) + '%')}${card('平均賺／賠', `${A.aw.toFixed(2)}R ／ ${A.al.toFixed(2)}R`)}${card('期望值（每筆）', A.exp.toFixed(2) + 'R', cls(A.exp))}${card('累計損益', fmt.sbig(A.pnl), cls(A.pnl))}${card('判讀', A.n < 20 ? '樣本還少' : A.exp > 0 ? '有正期望值' : '目前是負期望值')}</div>
+  el.innerHTML = `<div class="grid2">${card('已平倉', A.n + ' 筆')}${card('勝率', A.wr.toFixed(0) + '%')}${card('平均賺／賠', `${A.aw.toFixed(2)}R ／ ${A.al.toFixed(2)}R`)}${card('期望值（每筆）', A.exp.toFixed(2) + 'R', cls(A.exp))}${card('累計損益', fmt.sbig(A.pnl), cls(A.pnl))}${card('判讀', A.n < 20 ? '樣本還少' : A.exp > 0 ? '有正期望值' : '目前是負期望值')}${(() => { const S = streakStats(); return card('最大回撤', S.ddPct.toFixed(1) + '%' + (S.ddAmt ? ` <small class="mute">${fmt.big(-S.ddAmt)}</small>` : ''), S.ddPct >= RULE.dd ? 'down' : '') + card('連虧（最長／目前）', `${S.maxL} ／ ${S.curL} 筆`, S.curL >= 3 ? 'down' : ''); })()}</div>
+    ${streakStats().curL >= 3 ? `<div class="warnl" style="margin-top:8px">⚠ 目前連虧 ${streakStats().curL} 筆：先回頭看這幾筆有沒有照規則（停損、1% 風險、進場理由），再決定要不要繼續下單</div>` : ''}
     ${tbl('依型態', J.setup)}${tbl('依市場燈號', J.regime)}${tbl('依市場', J.market)}
-    <p class="note" style="margin-top:6px">R＝損益 ÷ 當初設定的最大虧損。期望值為正，代表照這個方法長期做下去是賺錢的；至少累積 20 筆再下結論。</p>`;
+    <p class="note" style="margin-top:6px">R＝損益 ÷ 當初設定的最大虧損。最大回撤以部位頁的帳戶資金當起點，依平倉順序累加已實現損益計算（不含未平倉浮動損益）；超過 10% 對應交易規則的暫停線。期望值為正，代表照這個方法長期做下去是賺錢的；至少累積 20 筆再下結論。</p>`;
 }
 function exportJournal() {
   const cols = ['建立日期', '平倉日期', '標的', '市場', '方向', '型態', '燈號', '槓桿', '進場', '停損', '目標', '出場', '數量', '最大虧損', '損益', 'R', '理由', '出場條件', '狀態'];
@@ -2033,6 +2097,18 @@ async function fillUsFromHL() {
 /* ================= 提醒與通知 ================= */
 state.notif = store.get('notif', {});
 state.liveAlerts = [];
+// 離線提示（空檔任務池「離線與速度」）：手機沒網路時 App 外殼照樣打開，但要講清楚哪些是舊資料
+function renderNetBar() {
+  const el = document.getElementById('netBar'); if (!el) return;
+  const C = state.swCache || {}, ks = Object.keys(C), off = navigator.onLine === false;
+  if (!off && !ks.length) { el.innerHTML = ''; return; }
+  const nm = k => /us50/.test(k) ? '美股日線' : /crypto50/.test(k) ? '加密日線' : /earnings/.test(k) ? '財報日' : /calendar/.test(k) ? '經濟日曆' : /signals/.test(k) ? '訊號紀錄' : k.split('/').pop();
+  const t = ms => new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  el.innerHTML = `<div class="alerts" style="margin:8px 12px 0"><div class="al"><b class="down">📴 ${off ? '離線中' : '用了離線快取'}</b><span>${off ? '價格、訊號都不會更新，別依畫面下單。' : ''}${ks.length ? ks.map(k => `${nm(k)}是 ${t(C[k])} 的快取`).join('、') + '。' : ''}恢復連線後按 ⟳ 重新整理。</span></div></div>`;
+}
+addEventListener('offline', renderNetBar);
+addEventListener('online', () => { state.swCache = {}; renderNetBar(); });
+addEventListener('lwc-ready', () => { try { if (state.hist) renderTempChart(); } catch (e) {} }); // 圖表元件延後載入，到了再把溫度圖換成完整圖表
 const canNotify = () => 'Notification' in window && Notification.permission === 'granted';
 async function notify(title, body, tag) {
   const k = todayKey() + '|' + tag;
@@ -2084,7 +2160,7 @@ function renderLiveAlerts() {
   const b = $('#notifBtn');
   if (b) b.onclick = async () => {
     try { await Notification.requestPermission(); } catch (e) {}
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
     renderLiveAlerts();
     if (canNotify()) notify('投資雷達通知已開啟', '計畫價位、環境變化和高分機會會在這裡提醒你', 'hello');
   };
@@ -2285,17 +2361,19 @@ function newsFor(sym) {
 /* ================= 美股時段 ================= */
 function usSession(now = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(now).map(x => [x.type, x.value]));
-  const wd = p.weekday, m = (+p.hour) * 60 + (+p.minute), wk = !['Sat', 'Sun'].includes(wd);
+  const wd = p.weekday, m = (+p.hour) * 60 + (+p.minute), hol = typeof nyseToday === 'function' ? nyseToday(now) : null, wk = !['Sat', 'Sun'].includes(wd) && !(hol && hol[1] === 'closed');
   const left = x => { const d = x - m; return (d >= 60 ? Math.floor(d / 60) + ' 小時 ' : '') + (d % 60) + ' 分'; };
-  if (wk && m >= 570 && m < 960) return { k: 'open', t: '美股盤中', d: '距收盤 ' + left(960), c: 'up' };
-  if (wk && m >= 240 && m < 570) return { k: 'pre', t: '美股盤前', d: '距開盤 ' + left(570), c: 'warn' };
-  if (wk && m >= 960 && m < 1200) return { k: 'post', t: '美股盤後', d: '盤後交易到 ' + left(1200) + '後結束', c: 'warn' };
+  if (hol && hol[1] === 'closed') return { k: 'closed', t: '美股休市', d: `今天${hol[2]}休市，加密照常 24 小時交易`, c: '' };
+  const cl = hol && hol[1] === 'early' ? 780 : 960, pe = hol && hol[1] === 'early' ? 1020 : 1200, ec = cl === 780 ? `（今天${hol[2]}，13:00 提早收盤）` : '';
+  if (wk && m >= 570 && m < cl) return { k: 'open', t: '美股盤中', d: '距收盤 ' + left(cl) + ec, c: 'up' };
+  if (wk && m >= 240 && m < 570) return { k: 'pre', t: '美股盤前', d: '距開盤 ' + left(570) + ec, c: 'warn' };
+  if (wk && m >= cl && m < pe) return { k: 'post', t: '美股盤後', d: '盤後交易到 ' + left(pe) + '後結束' + ec, c: 'warn' };
   return { k: 'closed', t: '美股休市', d: wd === 'Fri' && m >= 1200 || wd === 'Sat' || wd === 'Sun' && m < 1200 ? '週末，加密照常 24 小時交易' : '盤前 4:00（美東）開始', c: '' };
 }
 function renderSession() {
   const el = $('#sessionBar'); if (!el) return;
   const s = usSession(), tw = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
-  el.innerHTML = `<span class="sdot ${s.c}"></span><b>${s.t}</b><span class="note">${s.d}</span><span class="sp"></span><span class="note">台北 ${tw}${s.k !== 'closed' ? '' : ''}</span>`;
+  el.innerHTML = `<span class="sdot ${s.c}"></span><b>${s.t}</b><span class="note">${s.d}</span><span class="sp"></span><span class="note">${tzLbl() === '台北' ? '台北 ' + tw : `手機時間 ${tw}（台北 ${tpeHM()}）`}</span>`;
 }
 
 /* ================= 部位：總曝險 ================= */
@@ -2317,12 +2395,14 @@ function exposure() {
 }
 function renderExposure() {
   const el = $('#expoCard'); if (!el) return;
-  const E = exposure(), A = state.risk.acct || 1, maxHeat = 6;
+  const E = exposure(), A = state.risk.acct || 1, maxHeat = 6, warnHeat = 5; // warnHeat：天天 12-23 ①建議，總開放風險超過 5% 標黃（只提醒，規則未改）
   if (!E.L.length) { el.innerHTML = '<div class="empty">目前沒有部位。計畫按「已進場」，或在下方持倉填入數量，就會計算總曝險。</div>'; return; }
   const heat = E.risk / A * 100, lev = E.gross / A;
   const kc = (l, v, c = '') => `<div class="kcard"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
   el.innerHTML = `<div class="grid2">${kc('淨部位', (E.net >= 0 ? '淨多 ' : '淨空 ') + fmt.big(Math.abs(E.net)), E.net >= 0 ? 'up' : 'down')}${kc('總曝險／帳戶', lev.toFixed(1) + ' 倍', lev > 2 ? 'warn' : '')}
-      ${kc('有停損部位的總風險', fmt.big(E.risk) + `（${heat.toFixed(1)}%）`, heat > maxHeat ? 'down' : '')}${kc('加密／美股', `${fmt.sbig(E.c)} ／ ${fmt.sbig(E.u)}`)}</div>
+      ${kc('有停損部位的總風險', fmt.big(E.risk) + `（${heat.toFixed(1)}%）`, heat > maxHeat ? 'down' : heat > warnHeat ? 'warn' : '')}${kc('加密／美股', `${fmt.sbig(E.c)} ／ ${fmt.sbig(E.u)}`)}</div>
+    <div class="note" style="margin-top:8px;color:var(--text)">目前總曝險 <b style="display:inline" class="${lev > 2 ? 'warn' : ''}">${lev.toFixed(2)} 倍</b>（持倉名目 ${fmt.big(E.gross)} ÷ 帳戶 ${fmt.big(A)}）· 總開放風險 <b style="display:inline" class="${heat > maxHeat ? 'down' : heat > warnHeat ? 'warn' : ''}">${heat.toFixed(1)}%</b>（各檔現價打到停損合計虧 ${fmt.big(E.risk)} ÷ 帳戶）</div>
+    ${heat > warnHeat && heat <= maxHeat ? `<div class="warnl">⚠ 總開放風險 ${heat.toFixed(1)}% 已超過 ${warnHeat}%：天天 12-23 回測，10 檔 × 每筆 1% 時總曝險常到 2～3 倍，最大回撤 18～30%。再開新倉前先想想（只提醒，交易規則還沒改）</div>` : ''}
     <div class="note" style="margin-top:8px">壓力測試（估算）：BTC 跌 10%，加密部位約 <b class="${cls(E.btc10)}">${fmt.sbig(E.btc10)}</b>；那斯達克跌 5%，美股部位約 <b class="${cls(E.ndx5)}">${fmt.sbig(E.ndx5)}</b>（個股以 1.5 倍波動估）。加密和美科技股常同漲同跌，兩邊同時做多不算分散。</div>
     ${heat > maxHeat ? `<div class="warnl">⚠ 總風險超過帳戶 ${maxHeat}%，先別再開新倉</div>` : ''}
     ${E.noStop.length ? `<div class="warnl">⚠ ${E.noStop.map(x => esc(x.sym)).join('、')} 沒有設停損（只在持倉清單），風險無法估算</div>` : ''}`;
@@ -2418,8 +2498,53 @@ function renderWeek() {
     <div class="note" style="margin-top:8px">最好：<b style="color:var(--text)">${esc(best.sym)}</b> ${R(best).toFixed(1)}R · 最差：<b style="color:var(--text)">${esc(worst.sym)}</b> ${R(worst).toFixed(1)}R</div>
     ${V.length ? `<div style="margin-top:8px"><b style="font-size:13px">違規紀錄（${V.length}）</b>${V.slice(0, 8).map(v => `<div class="warnl">✗ ${v}</div>`).join('')}</div>` : '<div class="note" style="margin-top:8px;color:var(--up)">✓ 這週沒有違規，照計畫執行</div>'}`;
 }
+// 系統訊號成績單（空檔任務池「訊號成績單資料」的畫面）：讀 data-signals 分支的 signals.json（signals.yml 每天寫入），
+// 統計 50 日均線系統每個買進／加碼訊號「照規則做」的結果：觸 1.5×ATR14 硬停損或收盤跌破 50 日線出場，R＝(出場−進場)÷(進場−停損)
+const SYS_SIG_URL = 'https://raw.githubusercontent.com/Zac9319/invest-radar/data-signals/signals.json';
+let sysSigBusy = false;
+async function loadSysSig(force) {
+  if (sysSigBusy) return; sysSigBusy = true;
+  try {
+    const j = await getJSON(SYS_SIG_URL + '?h=' + Math.floor(Date.now() / (force ? 6e4 : 18e5)), force ? 6e4 : 18e5);
+    state.sysSig = { at: Date.now(), updated: j.updated || null, sample: !!j.sample, list: Array.isArray(j.list) ? j.list : [] }; delete state.sysSigErr;
+  } catch (e) { state.sysSig = { at: Date.now(), list: null }; state.sysSigErr = /404/.test(e.message) ? 'none' : e.message; }
+  sysSigBusy = false; renderSysSig();
+}
+function sysSigAgg(L) { // L＝有 entry 的買進／加碼訊號
+  const C = L.filter(s => s.status === 'closed' && s.R != null), O = L.filter(s => s.status === 'open');
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const w = C.filter(s => s.R > 0), lo = C.filter(s => s.R <= 0);
+  const rk = k => { const v = L.map(s => s[k]).filter(x => x != null); return v.length ? { n: v.length, avg: avg(v), wr: v.filter(x => x > 0).length / v.length * 100 } : null; };
+  return { n: L.length, c: C.length, o: O.length, wr: C.length ? w.length / C.length * 100 : null, exp: avg(C.map(s => s.R)), aw: avg(w.map(s => s.R)), al: avg(lo.map(s => s.R)),
+    stop: C.filter(s => s.how === 'stop').length, ma: C.filter(s => s.how === 'sma50').length, openR: O.reduce((t, s) => t + (s.R || 0), 0), r5: rk('r5'), r10: rk('r10'), r20: rk('r20') };
+}
+function renderSysSig() {
+  const el = $('#sysSigCard'); if (!el) return;
+  const S = state.sysSig;
+  if (!S) { el.innerHTML = '<div class="empty"><span class="spin">⟳</span> 讀取訊號紀錄…</div>'; return; }
+  if (!S.list) { el.innerHTML = `<div class="empty">${state.sysSigErr === 'none' ? '訊號紀錄還沒開始累積：signals.yml 排程上線後，每天台北 11:50 會把 50 日均線系統的買賣訊號存起來，隔天起這裡就會出現成績。' : '訊號紀錄讀取失敗：' + esc(state.sysSigErr || '')}</div>`; return; }
+  const E = S.list.filter(s => (s.act === 'buy' || s.act === 'add') && s.entry), sells = S.list.filter(s => s.act === 'sell').length;
+  if (!E.length) { el.innerHTML = `<div class="empty">已記錄 ${S.list.length} 筆訊號，還沒有買進或加碼訊號可以統計。</div>`; return; }
+  const A = sysSigAgg(E), first = E.reduce((m, s) => s.bar < m ? s.bar : m, E[0].bar);
+  const kc = (l, v, c = '') => `<div class="kcard"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
+  const R = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
+  const mk = { us: '美股', crypto: '加密' }, rows = ['us', 'crypto'].map(m => [m, E.filter(s => s.mkt === m)]).filter(x => x[1].length).map(([m, L]) => [mk[m], sysSigAgg(L)]);
+  const rc = a => a ? `<b class="${cls(a.avg)}" style="display:inline">${fmt.pct(a.avg, 1)}</b>` : '<span class="mute">—</span>';
+  const upd = S.updated ? new Date(S.updated) : null, old = upd && Date.now() - upd > 2 * 864e5;
+  const recent = E.slice().sort((a, b) => a.bar < b.bar ? 1 : a.bar > b.bar ? -1 : 0).slice(0, 8);
+  const st = s => s.status === 'closed' ? `<span class="act ${s.R > 0 ? 'up' : 'down'}">${s.how === 'stop' ? '觸停損' : '破 50 日線'} ${R(s.R)}</span>` : `<span class="act flat">持有中 ${R(s.R)}</span>`;
+  el.innerHTML = `${S.sample ? '<div class="warnl" style="margin-bottom:6px">⚠ 這是用過去 60 天日 K 回補的樣本資料，不是每天實際記下的訊號</div>' : ''}
+    ${old ? `<div class="warnl" style="margin-bottom:6px">⚠ 紀錄停在 ${upd.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}，超過 2 天沒更新，請看 GitHub Actions 的 signals 排程</div>` : ''}
+    <div class="grid2">${kc('買進／加碼訊號', E.length + ' 筆')}${kc('已出場勝率', A.wr == null ? '—' : A.wr.toFixed(0) + '%' + ` <small class="mute">${A.c} 筆</small>`)}${kc('每筆期望值', R(A.exp), cls(A.exp || 0))}${kc('平均賺／賠', `${A.aw == null ? '—' : A.aw.toFixed(2)} ／ ${A.al == null ? '—' : A.al.toFixed(2)}R`)}${kc('出場方式', `停損 ${A.stop} ／ 破線 ${A.ma}`)}${kc('持有中（浮動）', `${A.o} 筆 ${A.o ? R(A.openR) : ''}`, cls(A.openR))}</div>
+    ${A.o ? (() => { const all = E.filter(s => s.R != null), ex = all.reduce((t, s) => t + s.R, 0) / all.length; return `<div class="note" style="margin-top:6px">把持有中的浮動 R 一起算，每筆期望值 <b class="${cls(ex)}" style="display:inline">${R(ex)}</b>（趨勢系統賺錢的部位通常抱比較久，只看已出場會偏低）</div>`; })() : ''}
+    <table style="margin-top:8px"><thead><tr><th style="white-space:nowrap">市場</th><th>筆數</th><th>勝率</th><th>期望值</th><th>5／10／20 天後</th></tr></thead><tbody>${rows.map(([n, a]) => `<tr><td style="white-space:nowrap">${n}</td><td class="num">${a.n}</td><td class="num">${a.wr == null ? '—' : a.wr.toFixed(0) + '%'}</td><td class="num ${cls(a.exp || 0)}">${R(a.exp)}</td><td class="num">${rc(a.r5)} ／ ${rc(a.r10)} ／ ${rc(a.r20)}</td></tr>`).join('')}</tbody></table>
+    <h3 style="font-size:13px;margin:10px 0 4px">最近的買進／加碼訊號</h3>
+    ${recent.map(s => `<div class="row" ${s.mkt === 'us' ? `data-us="${esc(s.sym)}"` : ''}><div class="nm"><b>${esc(s.sym)} <span class="note">${mk[s.mkt] || ''} ${s.act === 'add' ? '加碼' : '買進'} ${mdTxt(s.bar)}</span></b><span>進場 ${fmt.price(s.entry)} · 停損 ${fmt.price(s.stop)}（−${s.stopPct}%）· 倉位 ${fmt.big(s.notional)}${s.r5 != null ? ` · 5 天後 ${fmt.pct(s.r5, 1)}` : ''}</span></div><div class="px num">${st(s)}${s.exitBar ? `<div class="mute">${mdTxt(s.exitBar)} 出場</div>` : ''}</div></div>`).join('')}
+    <p class="note" style="margin-top:6px">從 ${first.slice(0, 4) === String(new Date().getFullYear()) ? mdTxt(first) : first.replace(/-0?/g, '/')} 起記錄（另有 ${sells} 筆賣出訊號）。R＝(出場價 − 進場價) ÷ (進場價 − 停損價)，進場用訊號那天收盤、盤中觸停損以停損價（跳空就用開盤價）出場，未計手續費與滑價。5／10／20 天後＝訊號那天收盤買進、不管停損，之後第 5、10、20 根 K 的平均漲跌。勝率與期望值只算已出場的。已出場不滿 20 筆前只當參考${A.c < 20 ? `（目前 ${A.c} 筆）` : ''}；和上面「交易日誌」比，就知道是系統不好還是執行走樣。${S.updated ? ` 資料更新於 ${new Date(S.updated).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}。` : ''}</p>`;
+}
 function renderReview() {
   renderWeek(); renderSignals(); renderJournal();
+  if (!state.sysSig || Date.now() - state.sysSig.at > 30 * 60e3) loadSysSig(); else renderSysSig();
   const el = $('#closedList'); if (!el) return;
   const C = state.plans.filter(p => p.status === 'closed').slice(0, 30);
   el.innerHTML = C.length ? C.map(planCard).join('') : '<div class="card empty" style="margin-top:8px">還沒有平倉紀錄</div>';
@@ -2482,6 +2607,41 @@ async function loadCvd(tf) {
 const MA50 = { maLen: 50, volLen: 30, maxPct: 100, bandPts: 10, fee: 0.1 };
 let ma50Busy = false;
 const dayStartUTC = (t = Date.now()) => Math.floor(t / 864e5) * 864e5;
+// K 線新鮮度（天天 12-22 第 5 輪：幣安 XMR 停在 2024-02-20 還被拿來算訊號）。加密應有「昨天」的已收盤 K，落後超過 2 天就不出訊號
+const MA50_MAXLAG = 2;
+const cryptoLag = (barT, dayMs = dayStartUTC()) => Math.max(0, Math.round((dayMs / 1000 - 864e2 - barT) / 864e2));
+function rowLag(r, kind) { // 回傳落後天數（加密＝日曆天、美股＝交易日）
+  if (!r || !r.L) return 0;
+  if (kind === 'u') { const B = usBehind(r.L.t); return B ? B.n : 0; }
+  return cryptoLag(r.L.t);
+}
+const isStaleRow = (r, kind) => rowLag(r, kind) > MA50_MAXLAG;
+// 個股資料落後（天天 12-25 第 2 輪建議）：同一市場多數檔已有最新一根，這檔還停在前幾天（例如 us50 的 META、PLTR 停在 12-22，其他到 12-23）。
+// 訊號、停損、倉位都是用舊收盤算的 → 列上標「資料落後」，提醒下單前用現價重算。回傳落後幾根（美股＝交易日、加密＝天）；0＝沒落後
+function relLag(r, kind) {
+  const M = kind === 'u' ? state.ma50u : state.ma50; if (!M || !M.barT || !r || !r.L || !(r.L.t < M.barT)) return 0;
+  if (kind !== 'u') return Math.round((M.barT - r.L.t) / 864e2);
+  const ds = t => new Date(t * 1000).toISOString().slice(0, 10);
+  return Math.max(1, tradeDaysBetween(ds(r.L.t), ds(M.barT)));
+}
+function relLagHtml(r, kind) {
+  const n = relLag(r, kind); if (!n) return '';
+  const md = t => { const d = new Date(t * 1000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; }, M = kind === 'u' ? state.ma50u : state.ma50;
+  return `<span class="warnl" style="display:block;margin-top:2px">⚠ 資料落後：這檔最後一根是 ${md(r.L.t)}，其他檔已到 ${md(M.barT)}。上面的訊號、停損和倉位都是用 ${md(r.L.t)} 的舊收盤算的，下單前到 TradingView 用現價重算（停損＝現價 − 1.5×ATR14）</span>`;
+}
+// 代幣解鎖／增發提醒（天天 12-25 第 1 輪建議）：手動維護，只放查得到來源的，查不到的不顯示；不擋單，只提醒可能的賣壓。有日期的過了就自動不顯示
+const UNLOCKS = [
+  { sym: 'ENA', date: '2027-01-05', t: '團隊解鎖 9,375 萬枚（約流通量 0.69%）', src: 'DefiLlama' },
+  { sym: 'CC', t: '沒有供給上限，每週增發約 0.37%；11 月每日燒毀約為增發的 8 成，淨供給仍小幅增加', src: '天天 12-25 ⑤㉞調研' },
+  { sym: 'WLD', t: '持續解鎖，每週約增加流通量 0.5%', src: '天天 12-25 調研' }
+];
+const UNLOCK_ASOF = '12/25';
+function unlockHtml(sym) {
+  const s = String(sym || '').toUpperCase(), today = new Date().toISOString().slice(0, 10);
+  const U = UNLOCKS.filter(x => x.sym === s && !(x.date && x.date < today)); if (!U.length) return '';
+  return U.map(x => { const d = x.date ? Math.round((Date.parse(x.date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 864e5) : null, soon = d != null && d <= 7;
+    return `<span class="mute" style="display:block;margin-top:2px${soon ? ';color:var(--accent)' : ''}">🔓 ${x.date ? `下次解鎖 ${mdTxt(x.date)}（${d ? d + ' 天後' : '今天'}）：` : '供給：'}${esc(x.t)} <span style="opacity:.7">（${esc(x.src)}，${UNLOCK_ASOF} 查；只提醒、不擋單）</span></span>`; }).join('');
+}
 
 // 對一串日 K（舊→新）逐根模擬，回傳每根的狀態
 function ma50Run(bars, tgtVolPct) {
@@ -2526,14 +2686,16 @@ async function ma50Bars(sym) {
   const start = dayStartUTC(), ttl = Math.max(60e3, Math.min(6 * 36e5, Date.now() - start)); // 過了台北 08:00 就重抓
   const mapBy = (list, k = 1) => list.map(x => ({ t: Math.floor(+x[0] / 1000), o: +x[1] / k, h: +x[2] / k, l: +x[3] / k, c: +x[4] / k })).reverse();
   const tries = [['spot', sym, 1], ['linear', sym, 1], ['linear', '1000' + sym, 1000], ['linear', sym + '1000', 1000]];
+  let staleHit = null; // 來源還在但 K 線停更（例如已下架），先記著、改試下一個；全部都舊才用它並標示過期
+  const fresh = bars => bars.length && cryptoLag(bars[bars.length - 1].t, start) <= MA50_MAXLAG;
   for (const [cat, s, k] of tries) {
-    try { const r = await by(`kline?category=${cat}&symbol=${s}USDT&interval=D&limit=1000`, ttl); if (r.list && r.list.length > 80) return { bars: mapBy(r.list, k), src: 'Bybit' }; } catch (e) {}
+    try { const r = await by(`kline?category=${cat}&symbol=${s}USDT&interval=D&limit=1000`, ttl); if (r.list && r.list.length > 80) { const d = { bars: mapBy(r.list, k), src: 'Bybit' }; if (fresh(d.bars)) return d; staleHit = staleHit || d; } } catch (e) {}
   }
   try {
     const r = await getJSON(HL, ttl, false, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'candleSnapshot', req: { coin: sym, interval: '1d', startTime: Date.now() - 1000 * 864e5, endTime: Date.now() } }) });
-    if (Array.isArray(r) && r.length > 80) return { bars: r.map(x => ({ t: Math.floor(x.t / 1000), o: +x.o, h: +x.h, l: +x.l, c: +x.c })), src: 'Hyperliquid' };
+    if (Array.isArray(r) && r.length > 80) { const d = { bars: r.map(x => ({ t: Math.floor(x.t / 1000), o: +x.o, h: +x.h, l: +x.l, c: +x.c })), src: 'Hyperliquid' }; if (fresh(d.bars)) return d; staleHit = staleHit || d; }
   } catch (e) {}
-  return null;
+  return staleHit;
 }
 async function loadMa50(force) {
   if (ma50Busy) return;
@@ -2550,12 +2712,13 @@ async function loadMa50(force) {
       if (!d) return { id: it.id, sym, rank: it.market_cap_rank, miss: true };
       const bars = d.bars.filter(b => b.t * 1000 < day); // 只用已收盤的日 K
       if (bars.length < MA50.maLen + 2) return { id: it.id, sym, rank: it.market_cap_rank, miss: true };
+      (state.cbars = state.cbars || {})[sym.toUpperCase()] = bars; // 給「有效獨立檔數」算 60 日相關用
       const run = ma50Run(bars, tv), L = run[run.length - 1];
-      return { id: it.id, sym, rank: it.market_cap_rank, src: d.src, L, st: ma50Stats(bars, run) };
+      return { id: it.id, sym, rank: it.market_cap_rank, src: d.src, L, atr: atr14(bars), ...surgeCols(bars), st: ma50Stats(bars, run) };
     });
     const ok = res.filter(r => !r.miss);
     state.ma50 = { day, tv, at: Date.now(), rows: res, barT: ok.length ? Math.max(...ok.map(r => r.L.t)) : null };
-    const buy = ok.filter(r => r.L.enter).map(r => r.sym), sell = ok.filter(r => r.L.exitAll).map(r => r.sym);
+    const okF = ok.filter(r => !isStaleRow(r, 'c')), buy = okF.filter(r => r.L.enter).map(r => r.sym), sell = okF.filter(r => r.L.exitAll).map(r => r.sym);
     if (buy.length || sell.length) notify('📈 50 日均線系統：今日訊號', [buy.length ? '買進 ' + buy.join('、') : '', sell.length ? '賣出 ' + sell.join('、') : ''].filter(Boolean).join('；'), 'ma50:' + day);
   } catch (e) { state.ma50err = '讀取失敗：' + e.message; }
   ma50Busy = false;
@@ -2570,18 +2733,87 @@ function ma50Act(L) {
   return ['空手', 'flat', '在 50 日線下方'];
 }
 function ma50Row(r, kind) {
-  const L = r.L, [a, c, d] = ma50Act(L), dist = (L.c / L.ma - 1) * 100;
-  return `<div class="row" ${kind === 'u' ? `data-us="${esc(r.sym)}"` : `data-coin="${esc(r.id)}"`}><div class="nm"><b>${esc(r.sym)} <span class="act ${c}">${a}</span> <span class="note">${esc(d)}</span>${r.stale ? ' <span class="note" style="color:var(--accent)">資料未更新</span>' : ''}</b>
-    <span>${kind === 'u' && r.name ? esc(r.name.replace(/\s+(Common Stock|Class [A-Z].*|Ordinary Shares.*|American Depositary.*|Capital Stock)$/i, '')) + ' · ' : ''}離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'}</span></div>
+  const L = r.L, [a, c, d] = isStaleRow(r, kind) ? ['資料過期', 'warn', '這檔不出訊號'] : r.ca ? ['人工確認', 'warn', r.ca.fix ? '疑似拆股已自動還原，不出訊號' : '疑似拆股／配股，不出訊號'] : ma50Act(L), dist = (L.c / L.ma - 1) * 100;
+  return `<div class="row" ${kind === 'u' ? `data-us="${esc(r.sym)}"` : `data-coin="${esc(r.id)}"`}><div class="nm"><b>${esc(r.sym)} <span class="act ${c}">${a}</span> <span class="note">${esc(d)}</span>${r.stale ? ' <span class="note" style="color:var(--accent)">資料未更新</span>' : ''}${!isStaleRow(r, kind) && relLag(r, kind) ? ` <span class="act warn">資料落後 ${relLag(r, kind)} ${kind === 'u' ? '個交易日' : '天'}</span>` : ''}${(() => { const S = (r.split || []).filter(f => !(r.ca && r.ca.fix && f.t === r.ca.t)); return S.length ? ` <span class="note" style="color:var(--accent)">⚠ ${esc(S.map(splitTxt).join('、'))}，已自動還原計算，請到 TradingView 確認</span>` : ''; })()}</b>
+    <span>${kind === 'u' && r.name ? esc(r.name.replace(/\s+(Common Stock|Class [A-Z].*|Ordinary Shares.*|American Depositary.*|Capital Stock)$/i, '')) + ' · ' : ''}離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'} · ${(() => { const lg = rowLag(r, kind), dt = new Date(L.t * 1000), t = `K 線 ${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`; return lg > MA50_MAXLAG ? `<b style="display:inline;color:#ef4444">${t}（落後 ${lg} ${kind === 'u' ? '個交易日' : '天'}，訊號不採用）</b>` : lg ? `<span style="color:var(--accent)">${t}（落後 ${lg} 天）</span>` : t; })()}</span>${kind === 'u' ? earnHtml(r) : ''}${caHtml(r)}${isStaleRow(r, kind) || r.ca ? '' : riskCalcHtml(r)}${kind === 'u' && !isStaleRow(r, kind) && !r.ca ? nextOpenHtml(r) : ''}${isStaleRow(r, kind) ? '' : relLagHtml(r, kind)}${isStaleRow(r, kind) || r.ca ? '' : exitNearHtml(r, kind)}${isStaleRow(r, kind) ? '' : distHint(L, dist, kind)}${isStaleRow(r, kind) ? '' : surgeHtml(r, kind)}${kind === 'c' ? unlockHtml(r.sym) : ''}</div>
     <div class="px num"><div>${fmt.price(L.c)}</div><div class="mute">#${r.rank || '—'}</div><div style="margin-top:4px">${tvBtn(kind, r.sym)}</div></div></div>`;
+}
+// 進場離 50 日線多遠（天天 12-24 第 3 輪⑮）：買進／加碼訊號旁標「高於 50 日線幾 %」。剛好壓在線上（不到 1%）的訊號，
+// 歷史上約 6 成 3 天內就出場（美股樣本內 58%、樣本外 56%，加密 61%）；平均 R 美股為正、加密為負，方向不一致，所以只提醒、不擋
+const DIST_NEAR = 1;
+const DIST_STAT = { u: '約 56～58%', c: '約 61%' };
+function distHint(L, dist, kind) {
+  if (!(L.enter || L.addUp) || !(dist >= 0)) return '';
+  const near = dist < DIST_NEAR;
+  return `<span style="display:block;margin-top:2px">${L.enter ? '買進' : '加碼'}點高於 50 日線 <b style="display:inline" class="${near ? 'warn' : ''}">${dist.toFixed(1)}%</b>${near ? `<span class="mute" style="display:block">剛好壓在線上：這類訊號歷史上${DIST_STAT[kind] || '約 6 成'} 在 3 天內就跌回線下出場（天天 12-24 ⑮，${kind === 'u' ? '美股 2025-07～2026-12' : '加密 2025-12～2026-12'}）。多半是小賠，整組長期不一定虧，照規則掛好停損即可，不擋單</span>` : ''}</span>`;
+}
+// 離出場線多近（天天 12-25 第 11 輪㉚建議）：持有中的部位標「離 50 日線幾個 ATR14」＝(收盤 − 50 日線) ÷ ATR14（簡單平均，同試算）。
+// ㉚：不到 1 個 ATR 的持倉，歷史上約一半在 5 個交易日內「收盤跌破 50 日線」出場（美股前後兩半 54.5%／55.5%，加密 59.1%／48.4%），
+// 是離線 ≥2 個 ATR 的 9～19 倍（那些只有 2.5～5.9%）。線越近本來就越容易跌破，這是機械性提醒、不是新規則：不改進出場、不擋單
+const EXIT_NEAR_ATR = 1;
+const EXIT_NEAR_STAT = { u: '美股約 55%', c: '加密約 48～59%' };
+const atrTxt = x => x.toFixed(Math.abs(x) < 1 ? 2 : 1);
+function atrDist(r) { const L = r && r.L; return L && r.atr > 0 && L.ma > 0 ? (L.c - L.ma) / r.atr : null; }
+// 下一根的出場價（皮皮 12-25 第 12 輪自提）：系統規則是「收盤 ≤ 當天的 50 日線就全賣」（ma50Run 的 up＝收盤 > 50 日線），
+// 而下一根的 50 日線＝(最近 49 根收盤＋下一根收盤)÷50。代進去化簡：下一根收盤 ≤ 最近 49 根收盤的平均 ⇔ 收盤跌破那天的 50 日線。
+// 所以出場價今天就算得出來、是確定的數字，可以先在 TradingView 設價格提醒；和 tools/ma50_signals.py 的 exit_px() 同一套
+function nextExitPx(r, kind) {
+  const B = (kind === 'u' ? state.us50bars : state.cbars) || {}, b = B[kind === 'u' ? r.sym : String(r.sym).toUpperCase()], n = MA50.maLen - 1;
+  if (!b || b.length < n || !r.L || b[b.length - 1].t !== r.L.t) return null;
+  let s = 0; for (let i = b.length - n; i < b.length; i++) s += b[i].c; return s / n;
+}
+const exitPxTxt = (r, kind, X) => `${kind === 'u' ? '下個交易日' : '下一根日 K '}收盤 ≤ <b style="display:inline">${fmt.price(X)}</b>（比今天收盤低 ${((1 - X / r.L.c) * 100).toFixed(1)}%）系統就全賣`;
+function exitNearHtml(r, kind) {
+  const L = r.L; if (!L.inTrend || L.exitAll) return ''; // 只看系統持有中（含今天剛買進）
+  const x = atrDist(r); if (x == null) return '';
+  const near = x < EXIT_NEAR_ATR, dup = (L.enter || L.addUp) && (L.c / L.ma - 1) * 100 < DIST_NEAR; // 買進點剛好壓線時，下面「買進點高於 50 日線」已有同類說明，這裡只標數字
+  const X = nextExitPx(r, kind);
+  return `<span style="display:block;margin-top:2px${near ? '' : ';opacity:.85'}">🎯 離出場線（50 日線）<b style="display:inline" class="${near ? 'warn' : ''}">${atrTxt(x)} 個 ATR</b>${X ? ` · ${exitPxTxt(r, kind, X)}${near ? '，可先在 TradingView 設這個價位的提醒' : ''}` : ''}${near && dup ? '（貼近出場線，見下一行）' : ''}${near && !dup ? `<span class="mute" style="display:block">貼近出場線：不到 1 個 ATR 的持倉，歷史上約一半在 5 個交易日內收盤跌破 50 日線出場（天天 12-25 ㉚，${EXIT_NEAR_STAT[kind === 'u' ? 'u' : 'c']}；離線 2 個 ATR 以上只有 3～6%）。照規則掛好停損、收盤破線就出，不用提前賣</span>` : ''}</span>`;
+}
+// 有效獨立檔數（天天 12-25 第 6 輪⑲建議）：持倉之間若同漲同跌，N 檔其實只等於幾檔獨立部位。
+// 算法照⑲：最近 60 個交易日（美股＝美股交易日；全是加密＝每天）的對數報酬，算兩兩相關的平均 ρ，有效檔數＝N÷(1＋(N−1)×ρ)。
+// 缺任何一天收盤的檔不算進去（同⑲）；日線來自 50 日均線卡同一份資料。只顯示、不擋
+function corrWin() { return 60; } // 寫成函式：renderToday 可能在這行執行前就被呼叫（避免 const 的暫時死區）
+function effPos(items) { // items：[{ kind: 'u'|'c', sym }] → { n, used, miss, rho, neff, win }
+  const src = k => k === 'u' ? state.us50bars || {} : state.cbars || {}, ds = t => new Date(t * 1000).toISOString().slice(0, 10);
+  const uniq = [...new Map(items.map(x => [x.kind + ':' + String(x.sym).toUpperCase(), { kind: x.kind, sym: String(x.sym).toUpperCase() }])).values()];
+  const ck = uniq.some(x => x.kind === 'u') ? 'u' : 'c', all = Object.values(src(ck)), key = ck + all.length + ':' + Math.max(0, ...all.map(b => b.length ? b[b.length - 1].t : 0));
+  if (!(state.effCal = state.effCal || {})[ck] || state.effCal[ck].key !== key) state.effCal[ck] = { key, cal: [...new Set(all.flatMap(b => b.map(x => ds(x.t))))].sort() }; // 日曆＝該市場全部檔的日期聯集（同⑲）
+  // 美股＋加密混在一起時用美股交易日；加密日線每天 08:00 才收、可能比美股少最新一天，日曆就截到加密最後一根，免得加密整檔被剔除
+  const cEnd = ck === 'u' ? uniq.filter(x => x.kind === 'c').map(x => (src('c')[x.sym] || []).slice(-1)[0]).filter(Boolean).map(k => ds(k.t)).sort()[0] : null;
+  const cal = state.effCal[ck].cal.filter(d => !cEnd || d <= cEnd).slice(-(corrWin() + 1)), S = [], miss = [];
+  uniq.forEach(x => {
+    const b = src(x.kind)[x.sym]; if (!b || cal.length < corrWin() + 1) { miss.push(x.sym); return; }
+    const m = new Map(b.map(k => [ds(k.t), k.c])), out = [];
+    for (let i = 1; i < cal.length; i++) { const a = m.get(cal[i - 1]), c = m.get(cal[i]); if (!(a > 0 && c > 0)) { miss.push(x.sym); return; } out.push(Math.log(c / a)); }
+    S.push(out);
+  });
+  const N = S.length; if (N < 2) return { n: uniq.length, used: N, miss, rho: null, neff: null, win: corrWin() };
+  const z = S.map(v => { const mu = v.reduce((p, q) => p + q, 0) / v.length, d = v.map(q => q - mu), sd = Math.sqrt(d.reduce((p, q) => p + q * q, 0)); return sd > 0 ? d.map(q => q / sd) : null; });
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { if (!z[i] || !z[j]) continue; let c = 0; for (let k = 0; k < z[i].length; k++) c += z[i][k] * z[j][k]; sum += c; cnt++; }
+  if (!cnt) return { n: uniq.length, used: N, miss, rho: null, neff: null, win: corrWin() };
+  const rho = sum / cnt, den = 1 + (N - 1) * rho;
+  return { n: uniq.length, used: N, miss, rho, neff: den > 0.01 ? Math.min(N, N / den) : N, win: corrWin() };
+}
+function effPosHtml(open) { // 部位頁「持倉 N/10」下面那行：實戰帳戶已進場的部位
+  const items = open.filter(p => p.sym).map(p => ({ kind: p.kind === 'u' ? 'u' : 'c', sym: p.kind === 'u' ? p.sym : p.sym.replace(/[-/]?USDT?$/i, '') }));
+  if (items.length < 2) return '';
+  const E = effPos(items);
+  if (E.neff == null) return `<div class="note" style="margin-top:2px">🧩 有效獨立檔數：${state.ma50 || state.ma50u ? `日線不足，算不出相關${E.miss.length ? `（${E.miss.map(esc).join('、')} 不在 50 日均線卡的名單或缺日線）` : ''}` : '日線載入中…'}</div>`;
+  return `<div class="note" style="margin-top:2px">🧩 有效獨立檔數約 <b style="display:inline;color:var(--text)">${E.neff.toFixed(1)}</b>（${E.used} 檔、${E.win} 日平均相關 ${E.rho.toFixed(2)}；算法 N÷(1＋(N−1)×相關)）${E.miss.length ? `，${E.miss.map(esc).join('、')} 缺日線沒算` : ''}。相關越高，越容易同一天一起觸停損；只顯示、不擋。</div>`;
 }
 let ma50View = 'c';
 function renderMa50() {
+  try { renderSysVsHold(); } catch (e) {}
+  try { renderTop3(); } catch (e) {}
   const el = $('#ma50Card'); if (!el) return;
   const kind = ma50View, M = kind === 'u' ? state.ma50u : state.ma50, err = kind === 'u' ? state.ma50uErr : state.ma50err;
   const seg = `<div class="seg" id="ma50Seg" style="margin-bottom:8px"><button data-v="c" class="${kind === 'c' ? 'on' : ''}">加密前 50</button><button data-v="u" class="${kind === 'u' ? 'on' : ''}">美股前 50</button></div>`;
+  try { const pe = document.getElementById('effPosLine'); if (pe) pe.innerHTML = effPosHtml(state.plans.filter(p => p.status === 'open')); } catch (e) {} // 部位頁「有效獨立檔數」：日線載入後跟著重算（放在這裡，避免和 top3 r2 改同一段）
   if (!M) { el.innerHTML = seg + `<div class="empty">${err ? esc(err) : '<span class="spin">⟳</span> 計算中…'}</div>`; return; }
-  const ok = M.rows.filter(r => !r.miss), miss = M.rows.filter(r => r.miss);
+  const ok0 = M.rows.filter(r => !r.miss), miss = M.rows.filter(r => r.miss);
+  const old = ok0.filter(r => isStaleRow(r, kind)), caR = ok0.filter(r => !isStaleRow(r, kind) && r.ca), ok = ok0.filter(r => !isStaleRow(r, kind) && !r.ca); // K 線停更、疑似拆股／配股的不進買賣分組
   const G = (f) => ok.filter(r => f(r.L));
   const buy = G(L => L.enter), sell = G(L => L.exitAll), adj = G(L => L.adjust), hold = G(L => !L.enter && !L.exitAll && !L.adjust && L.held > 0), wait = G(L => !L.held && L.up && !L.inTrend && !L.enter);
   const flat = ok.length - buy.length - sell.length - adj.length - hold.length - wait.length;
@@ -2597,34 +2829,349 @@ function renderMa50() {
     ${[...S].sort((a, b) => (b.st.sys - b.st.hold) - (a.st.sys - a.st.hold)).map(r => `<tr><td>${esc(r.sym)} <span class="mute">${Math.round(r.st.days / (kind === 'u' ? 21 : 30))}月</span></td><td class="num ${cls(r.st.sys)}">${fmt.pct(r.st.sys, 0)}</td><td class="num ${cls(r.st.hold)}">${fmt.pct(r.st.hold, 0)}</td><td class="num">${fmt.pct(r.st.sysDD, 0)}</td><td class="num">${fmt.pct(r.st.holdDD, 0)}</td><td class="num">${r.st.trades}</td></tr>`).join('')}</tbody></table></details>` : '';
   const head = kind === 'u'
     ? `判斷用 <b style="color:var(--text)">${ds}</b> 的美股日線收盤（台北 ${nx ? `${nx.getUTCMonth() + 1}/${nx.getUTCDate()}` : ''} 清晨收盤）· 美國上市市值前 50 名（含 TSM 等 ADR）· 目標年化波動 ${M.tv}%${M.updated ? ` · 資料抓取於 ${new Date(M.updated).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}`
-    : `判斷用 <b style="color:var(--text)">${ds}</b> 的日線收盤（台北 ${nx ? `${nx.getMonth() + 1}/${nx.getDate()}` : ''} 早上 8:00 收盤）· 市值前 50 名（不含穩定幣）· 目標年化波動 ${M.tv}%`;
-  el.innerHTML = seg + `<div class="note">${head}</div>
+    : `判斷用 <b style="color:var(--text)">${ds}</b> 的日線收盤（台北 ${nx ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric' }).format(nx) : ''} 早上 8:00 收盤${new Date().getTimezoneOffset() === -480 ? '' : `，手機當地時間 ${String(new Date(dayStartUTC()).getHours()).padStart(2, '0')}:00`}）· 市值前 50 名（不含穩定幣）· 目標年化波動 ${M.tv}%`;
+  const B = kind === 'u' ? usBehind(M.barT) : null;
+  const stale = B && B.n > 0 ? `<div class="warnl" style="margin-top:6px">⚠ 美股資料落後 ${B.n} 個交易日（最新應有 ${mdTxt(B.want)} 收盤），訊號可能過期，請到 TradingView 確認</div>` : '';
+  const ER = kind === 'u' ? ok.map(r => ({ r, E: earnInfo(r.sym) })).filter(x => x.E && x.E.n <= EARN_PRE && (x.r.L.held > 0 || x.r.L.enter || (x.r.L.up && !x.r.L.inTrend)) && !x.r.L.exitAll).sort((a, b) => a.E.n - b.E.n) : [];
+  const earnSum = ER.length ? `<div class="note" style="margin-top:6px">📅 ${EARN_PRE} 個交易日內要財報（持有或有訊號）：${ER.map(x => `<b style="color:var(--text);display:inline">${esc(x.r.sym)}</b> ${mdTxt(x.E.date)}${x.E.time === 'amc' ? ' 盤後' : x.E.time === 'bmo' ? ' 盤前' : ''}${x.E.confirmed ? '' : '（未確認）'}`).join('、')}</div>` : '';
+  // 事件提醒（空檔任務池「事件提醒」其餘部分）：有持有或訊號時，列出 7 天內的 FOMC／CPI 等高重要性數據，美股另列休市與提早收盤
+  const nowT = Date.now(), active = buy.length + sell.length + adj.length + hold.length + wait.length;
+  const EV7 = active ? ecoEvents().filter(x => x.t > nowT - (x.allDay ? 12 * 36e5 : 0) && x.t < nowT + 7 * 864e5 && (x.lvl === 3 || (kind === 'u' && /^NYSE/.test(x.title)))).slice(0, 5) : [];
+  const evT = x => { if (x.allDay) { const n = new Date(x.t - 12 * 36e5); return `${n.getUTCMonth() + 1}/${n.getUTCDate()} 全日`; } const d = new Date(x.t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const evSum = EV7.length ? `<div class="note" style="margin-top:6px">⏰ 7 天內大事（${new Date().getTimezoneOffset() === -480 ? '台北時間' : '手機當地時間'}，你有持有或訊號）：${EV7.map(x => `<b style="color:var(--text);display:inline">${esc(x.zh || x.title)}</b> ${evT(x)}`).join('、')}${EV7.some(x => x.lvl === 3) ? '。高重要性數據公布前後 30 分鐘不建議開新倉' : ''}</div>` : '';
+  // 檔數上限提醒（天天㉑）：買進訊號時顯示實戰帳戶還有幾個空位、每檔大約多少錢
+  const nOpen = openCount(), A0 = +state.risk.acct || 0;
+  const capSum = buy.length ? `<div class="note" style="margin-top:6px">📦 實戰帳戶持倉 <b style="display:inline;${nOpen >= MAX_POS ? 'color:#ef4444' : ''}">${nOpen}/${MAX_POS}</b> 檔，空位 ${Math.max(0, MAX_POS - nOpen)} 個${A0 ? `，每檔約 ${fmt.big(A0 / MAX_POS)}（帳戶 ÷ ${MAX_POS}，再以風險試算取小）` : ''}。買進訊號比空位多時，先到先填、滿了就略過（交易規則第 4 條；守門開著時，部位頁滿 ${MAX_POS} 檔會擋下開倉）。</div>` : '';
+  // 被洗出場是常態（天天 12-25 第 3 輪⑧建議）：加密買進訊號歷史上約一半 3 天內就跌破 50 日線出場，先講清楚，免得一被洗就懷疑系統。只提醒、不擋；⑧沒找到「BTC 在線下就別接」的證據，所以不加 BTC 警示
+  const washSum = kind === 'c' && buy.length ? `<div class="note" style="margin-top:6px">🧭 先有心理準備：加密買進訊號歷史上<b style="display:inline;color:var(--text)">約一半在 3 天內就跌破 50 日線出場</b>（天天 12-25 ⑧，417 筆：BTC 在 50 日線上方時 48%、下方時 50%），單筆中位數是小賠，整組平均仍為正（約 +0.2～+0.3R）。被洗出場是常態，照停損和收盤破線出場就好，不用因此跳過訊號。</div>` : '';
+  const sysHold = ok.filter(r => r.L.inTrend), EP = sysHold.length >= 2 ? effPos(sysHold.map(r => ({ kind, sym: r.sym }))) : null;
+  const effSum = EP && EP.neff != null ? `<div class="note" style="margin-top:6px">🧩 系統持有中 ${EP.used} 檔，${EP.win} 日平均兩兩相關 <b style="display:inline;color:var(--text)">${EP.rho.toFixed(2)}</b> → 約等於 <b style="display:inline;color:var(--text)">${EP.neff.toFixed(1)} 檔</b>獨立部位${EP.miss.length ? `（${EP.miss.map(esc).join('、')} 缺日線沒算）` : ''}。天天 12-25 ⑲：歷史中位${kind === 'u' ? '美股約 5.6～6.4 檔（相關 0.12～0.14）' : '加密約 2.1～2.2 檔（相關 0.39～0.42）'}。同漲同跌時檔數多不等於分散，單日 −${RULE.day}% 停手、回落 ${RULE.dd}% 暫停比「最多 ${MAX_POS} 檔」更直接管這件事。只顯示、不擋。</div>` : '';
+  el.innerHTML = seg + ma50FreshHtml() + breadthHtml(kind, ok) + surgeNoteHtml(kind) + `<div class="note">${head}</div>${stale}${earnSum}${evSum}${capSum}${washSum}${effSum}
     ${!buy.length && !sell.length && !adj.length ? '<div class="note" style="margin-top:8px;color:var(--text)">今天沒有買進、賣出或調整的訊號，照原本的部位不動。</div>' : ''}
-    ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調整倉位', adj, true)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}
+    ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調整倉位', adj, true)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}${grp(`⚠ 最新一根疑似拆股／配股：人工確認（不出訊號）`, caR, true)}${grp(`⚠ K 線停更超過 ${MA50_MAXLAG} 天（不出訊號）`, old, true)}
     <div class="note" style="margin-top:8px">空手（在 50 日線下方）${flat} 檔${miss.length ? ` · 抓不到日線：${miss.map(r => esc(r.sym)).join('、')}` : ''}</div>
     ${bt}
-    <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。${kind === 'u' ? '美股數據每個交易日收盤後（台北清晨 6:40 左右）由 GitHub 排程從 Yahoo 抓一次；波動率年化方式和你的指標一樣用 √365。' : ''}</div>`;
+    <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。「風險試算」照交易規則第 2、3 條：停損＝進場價 − 1.5×ATR14（下單就掛硬停損），用部位頁的帳戶資金與每筆風險 % 算倉位，槓桿最多 3 倍；和 08:10 訊號通知的算法相同。${kind === 'u' ? '「下次財報」來自團隊手動維護的 earnings.json，官方公告優先，灰字是預估日。' : ''}${kind === 'u' ? '美股數據每個交易日收盤後（台北清晨 6:40 左右）由 GitHub 排程從 Yahoo 抓一次；波動率年化方式和你的指標一樣用 √365。' : ''}</div>`;
+}
+// 今天該做的 3 件事（皮皮 12-24 第 2 輪，主管交辦「做完再做」）：把散在各卡片的提醒依急迫度排序，只列最重要的 3 件。
+// 順序：規則停手 → 持倉要出場（系統說賣、破停損、明天財報）→ 資料落後 → 重大數據 → 買進候選 → 美股休市／提早收盤。只提醒、不擋；守門照舊在部位頁
+function top3Items() {
+  const I = [], add = (lv, ic, t, d, tab) => I.push({ lv, ic, t, d, tab });
+  const L = lockState(), EQ = equityState();
+  if (L.locked) add(0, '⛔', '今天停手，不開新倉', `今日已實現虧損 ${fmt.big(-L.pnl)}，達到每日上限 ${fmt.big(L.lim)}（交易規則：單日虧 ${RULE.day}% 停手）`, 'hold');
+  if (guardOn() && EQ.dd >= RULE.dd) add(0, '⛔', '暫停新單，先檢討', `淨值從高點 ${fmt.big(EQ.peak)} 回落 ${EQ.dd.toFixed(1)}%，達到 ${RULE.dd}% 暫停線`, 'review');
+  let bad = [];
+  try { bad = sysVsHoldRows().filter(x => x.lv >= 3); } catch (e) {}
+  if (bad.length) add(1, '🔴', `先處理持倉：${bad.slice(0, 3).map(x => x.sym).join('、')}${bad.length > 3 ? ` 等 ${bad.length} 檔` : ''}`, bad.length === 1 ? bad[0].st : '系統說賣、已空手，或收盤已低於你的停損：照規則出場，賣了在交易計畫按「平倉」', 'hold');
+  const held = new Set(state.plans.filter(p => p.status === 'open' && p.kind === 'u' && p.sym).map(p => p.sym.toUpperCase()));
+  Object.entries(state.hold || {}).forEach(([k, h]) => { if (k.startsWith('u:') && h && h.qty > 0) held.add(k.slice(2).toUpperCase()); });
+  const ex = [...held].map(s => ({ s, E: earnInfo(s) })).filter(x => x.E && x.E.n <= 1 && !bad.some(b => b.kind === 'u' && b.sym === x.s));
+  if (ex.length) add(1, '📅', `財報前出場：${ex.map(x => x.s).join('、')}`, ex.map(x => x.E.n === 1 ? `${x.s} 明天 ${mdTxt(x.E.react)} 是財報反應日，今天收盤前出場（交易規則第 5 條）` : `${x.s} 今天是財報反應日，留意跳空`).join('；'), 'hold');
+  const C = state.ma50, U = state.ma50u, cl = C && C.barT ? cryptoLag(C.barT) : 0, ub = U && U.barT ? usBehind(U.barT) : null, un = ub ? ub.n : 0;
+  if (cl || un) add(2, '⚠', `資料落後：${[cl ? `加密 ${cl} 天` : '', un ? `美股 ${un} 個交易日` : ''].filter(Boolean).join('、')}`, `落後的市場今天的訊號是舊的，先別照著下單；${cl ? 'App 的加密 K 線是直接向 Bybit／Hyperliquid 抓的（不經 GitHub），落後多半是剛好讀取失敗，' : ''}${un ? '美股讀 GitHub 的 us50.json，排程常晚 3～5 小時才進來，' : ''}過一陣子按今日訊號的 ⟳ 再看`, 'today');
+  const big = ecoNextBig(24 * 36e5);
+  if (big) { const d = new Date(big.t); add(2, '⏰', `${big.zh || big.title} ${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 公布`, `高重要性數據，公布前後 30 分鐘不開新倉（${tzLbl()}時間）`, 'today'); }
+  const rows = [...(C && C.rows ? C.rows.map(r => [r, 'c']) : []), ...(U && U.rows ? U.rows.map(r => [r, 'u']) : [])].filter(([r, k]) => !r.miss && r.L && r.L.enter && !isStaleRow(r, k));
+  const lagged = k => k === 'c' ? cl > 0 : un > 0;
+  const buys = rows.filter(([r, k]) => !lagged(k) && !(k === 'u' && earnBlock(r.sym, 'u').block)), blocked = rows.filter(([r, k]) => k === 'u' && earnBlock(r.sym, 'u').block);
+  const slots = Math.max(0, MAX_POS - openCount());
+  if (buys.length && !L.locked && !(guardOn() && EQ.dd >= RULE.dd)) {
+    const pick = buys.slice(0, Math.max(1, Math.min(3, slots || 1)));
+    const txt = pick.map(([r]) => { const P = riskPlan(r); return `${r.sym} 停損 ${P ? fmt.price(P.stop) : '—'}${P ? `、倉位約 ${fmt.big(P.pos)}` : ''}`; }).join('；');
+    add(3, '🟢', slots ? `買進候選：${buys.map(([r]) => r.sym).slice(0, 4).join('、')}${buys.length > 4 ? ` 等 ${buys.length} 檔` : ''}` : `有 ${buys.length} 個買進訊號，但已滿 ${MAX_POS} 檔`,
+      slots ? `${txt}。空位 ${slots} 個，先到先填；下單就掛硬停損（進場價 − 1.5×ATR14）` : '交易規則第 4 條：新的買進訊號先略過，等有部位出場空出位子再補', 'today');
+  }
+  if (blocked.length) add(4, '🚫', `財報前不進場：${blocked.map(([r]) => r.sym).join('、')}`, '有買進訊號，但官方財報日在 10 個交易日內（交易規則第 5 條），這次略過', 'today');
+  const h = typeof nyseToday === 'function' ? nyseToday() : null;
+  if (h) add(4, '🗓', h[1] === 'closed' ? `美股今天休市（${h[2]}）` : `美股今天 13:00 提早收盤（${h[2]}）`, h[1] === 'closed' ? '美股訊號順延到下一個交易日；加密照常' : '美東 13:00 收盤（台北凌晨 2:00），成交量低；當天收盤 K 一樣算數', 'today');
+  return I.sort((a, b) => a.lv - b.lv);
+}
+function renderTop3() {
+  const el = $('#top3Card'); if (!el) return;
+  if (!state.ma50 && !state.ma50u) { el.innerHTML = '<div class="empty"><span class="spin">⟳</span> 等今日訊號算完…</div>'; return; }
+  const I = top3Items(), top = I.slice(0, 3), more = I.slice(3);
+  const col = lv => lv <= 1 ? '#ef4444' : lv === 2 ? 'var(--accent)' : 'var(--text)';
+  el.innerHTML = (top.length ? top.map((x, i) => `<div class="row" data-tab="${x.tab}" style="cursor:pointer"><div class="nm"><b style="color:${col(x.lv)}">${i + 1}. ${x.ic} ${esc(x.t)}</b><span>${esc(x.d)}</span></div></div>`).join('')
+    : '<div class="note" style="color:var(--text)">✓ 今天沒有要做的事：沒有出場或買進訊號，照原本的部位不動，確認硬停損都還掛著就好。</div>')
+    + `<p class="note" style="margin-top:6px">${more.length ? `另外還有 ${more.length} 件：${more.map(x => esc(x.t)).join('、')}。` : ''}點一下會跳到對應的分頁。依今日訊號（同 08:10 規則）、部位頁的持倉與風控設定排序，只提醒、不擋。</p>`;
+}
+// 時區（皮皮 12-25 第 10 輪）：App 顯示的鐘點都是手機當地時間。使用者 12-25～1-1 在捷克用手機看，原本一律標「台北」會誤導（台北 03:00 的數據在捷克是前一天 20:00）。
+// 手機時區是台北（UTC+8）就照舊寫「台北」；不是就改標「手機時間」，頂端時段列附台北時間對照。規則裡的「台北 08:00 收盤」「08:10 通知」照舊用台北時間
+function tzLbl() { return new Date().getTimezoneOffset() === -480 ? '台北' : '手機'; }
+function tpeHM(t = Date.now()) { return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t)); }
+// 持倉 vs 系統訊號（皮皮 12-23 第 4 輪）：把「交易計畫已進場」與「持倉清單有數量」的部位，逐檔對照 50 日均線系統今天的狀態。
+// 系統說賣（收盤跌破 50 日線）、系統已空手、或收盤已低於你的停損，你卻還持有 → 標紅提醒；只提醒、不擋。對照的是 08:10 同一套規則
+function sysVsHoldRows() {
+  const M = { c: state.ma50, u: state.ma50u }, H = new Map();
+  const add = (kind, sym, src) => { const k = kind + ':' + sym.toUpperCase(); const h = H.get(k) || { kind, sym: sym.toUpperCase(), src: [] }; h.src.push(src); H.set(k, h); };
+  state.plans.filter(p => p.status === 'open' && p.dir === 'long' && p.sym).forEach(p => add(p.kind === 'u' ? 'u' : 'c', p.kind === 'u' ? p.sym : p.sym.replace(/[-/]?USDT?$/i, ''), { t: 'plan', p }));
+  Object.entries(state.hold || {}).forEach(([k, h]) => { if (!(h && h.qty > 0)) return; if (k.startsWith('u:')) add('u', k.slice(2), { t: 'hold' }); else { const c = state.wl.crypto.find(x => 'c:' + x.id === k); if (c) add('c', c.sym, { t: 'hold' }); } });
+  return [...H.values()].map(h => {
+    const D = M[h.kind], r = D && D.rows ? D.rows.find(x => !x.miss && x.sym.toUpperCase() === h.sym) : null;
+    const plan = h.src.find(x => x.t === 'plan'), stop = plan ? +plan.p.stop : null;
+    if (!D) return { ...h, lv: 0, st: '系統資料還在載入', c: 'flat' };
+    if (!r) return { ...h, lv: 1, st: `不在${h.kind === 'u' ? '美股' : '加密'}前 50 名單，系統沒有訊號，自己依停損管理`, c: 'flat' };
+    const L = r.L, dist = (L.c / L.ma - 1) * 100;
+    if (r.ca && r.ca.fix) return { ...h, r, lv: 3, st: `疑似拆股（${caTxt(r.ca)}，App 已自動還原）：系統今天不出訊號，先查公司公告確認是不是真的拆股；是的話把計畫的停損換算成約 ${plan && stop > 0 ? fmt.price(stop * r.ca.r) : '原停損 × ' + (+r.ca.r.toFixed(3))}、數量約 ×${+(1 / r.ca.r).toFixed(2)}，不是拆股（真的大跌）就照你的硬停損出場`, c: 'warn' };
+    if (r.ca) return { ...h, r, lv: 3, st: `疑似拆股／配股（${caTxt(r.ca)}，比例對不上一般拆股）：系統今天不出訊號，先查公司公告和新聞；真的是暴跌就照你的硬停損出場，是配股就等資料還原後再看`, c: 'warn' };
+    const pk = h.kind === 'u' && plan && stop > 0 ? planSplitK(h.sym, plan.p) : null; // 進場後才拆股（不管資料源已調整、或 App 自動還原）：計畫的價位還是拆股前的
+    if (pk) { const s2 = stop * pk.k, hit = L.c <= s2; return { ...h, r, lv: hit ? 4 : 3, st: `進場後疑似拆股：你的計畫進場 ${fmt.price(+plan.p.entry)}，資料裡那天收盤約 ${fmt.price(pk.c)}（約 ${+pk.k.toFixed(3)} 倍${r.split && r.split.length ? '，' + r.split.map(splitTxt).join('、') + '，已自動還原' : '，資料源已調整'}）。停損 ${fmt.price(stop)} 換算後約 ${fmt.price(s2)}${hit ? `，收盤 ${fmt.price(L.c)} 已低於換算後的停損，照規則應已出場` : `、數量約 ×${+(1 / pk.k).toFixed(2)}；${L.exitAll ? '系統今天說全部賣出' : '系統沒有出場訊號'}`}。先到 TradingView 確認，再把計畫的進場價、停損、數量改成拆股後的數字`, c: hit ? 'down' : 'warn' }; }
+    if (isStaleRow(r, h.kind)) return { ...h, r, lv: 2, st: `K 線停更（落後 ${rowLag(r, h.kind)} ${h.kind === 'u' ? '個交易日' : '天'}），系統不出訊號，先到 TradingView 看現價`, c: 'warn' };
+    const lg = relLag(r, h.kind); if (lg && !(stop > 0 && L.c <= stop) && !L.exitAll && (L.held > 0 || L.enter)) return { ...h, r, lv: 2, st: `資料落後 ${lg} ${h.kind === 'u' ? '個交易日' : '天'}（其他檔已有較新的 K）：系統狀態用舊收盤算，先到 TradingView 看現價，確認沒跌破 50 日線 ${fmt.price(L.ma)} 和你的停損`, c: 'warn' };
+    if (stop > 0 && L.c <= stop) return { ...h, r, lv: 4, st: `收盤 ${fmt.price(L.c)} 已低於你的停損 ${fmt.price(stop)}：照規則應已出場，確認硬停損有沒有掛上`, c: 'down' };
+    if (L.exitAll) return { ...h, r, lv: 4, st: `系統今天「全部賣出」：收盤 ${fmt.price(L.c)} 跌破 50 日線 ${fmt.price(L.ma)}（${fmt.pct(dist, 1)}），你還持有`, c: 'down' };
+    if (!(L.held > 0) && !L.enter) return { ...h, r, lv: 3, st: `系統空手：收盤在 50 日線${dist < 0 ? '下方' : '附近、還沒收漲進場'}（${fmt.pct(dist, 1)}），你的部位系統不會持有`, c: 'down' };
+    if (L.adjust) return { ...h, r, lv: 2, st: `系統今天調整倉位（波動變了），檢查你的部位大小`, c: 'warn' };
+    const xa = atrDist(r); if (xa != null && xa < EXIT_NEAR_ATR) return { ...h, r, lv: 2, near: true, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}（${atrTxt(xa)} 個 ATR）${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}。貼近出場線（${EXIT_NEAR_STAT[h.kind]}一週內被洗出場），照規則收盤破線就出、不用提前賣${(X => X ? `；出場價：${h.kind === 'u' ? '下個交易日' : '下一根日 K '}收盤 ≤ ${fmt.price(X)}` : '')(nextExitPx(r, h.kind))}`, c: 'warn' }; // 天天 12-25 ㉚：離 50 日線不到 1 個 ATR → 標黃（注意），只提醒
+    return { ...h, r, lv: 0, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}`, c: 'up' };
+  }).map(earnBump).sort((a, b) => b.lv - a.lv || a.sym.localeCompare(b.sym));
+}
+function renderSysVsHold() {
+  const el = $('#sysVsHold'); if (!el) return;
+  const R = sysVsHoldRows();
+  if (!R.length) { el.innerHTML = '<div class="empty">目前沒有持倉。交易計畫按「已進場」，或在下方持倉清單填數量，就會和 50 日均線系統逐檔對照。</div>'; return; }
+  const bad = R.filter(x => x.lv >= 3), srcT = x => x.src.map(s => s.t === 'plan' ? '交易計畫' : '持倉清單').filter((v, i, a) => a.indexOf(v) === i).join('＋');
+  const D = state.ma50u && state.ma50u.barT, Dc = state.ma50 && state.ma50.barT, md = t => { const d = new Date(t * 1000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  el.innerHTML = (bad.length ? `<div class="warnl" style="margin-bottom:6px">⚠ ${bad.length} 檔和系統不一致：${bad.map(x => esc(x.sym)).join('、')}。系統說賣、已空手，或今天就該財報前出場，你還持有——照交易規則先處理這幾檔</div>` : `<div class="note" style="margin-bottom:6px;color:var(--up)">✓ 你持有的部位，系統都沒有出場訊號</div>`)
+    + R.map(x => `<div class="row" ${x.kind === 'u' ? `data-us="${esc(x.sym)}"` : x.r ? `data-coin="${esc(x.r.id)}"` : ''}><div class="nm"><b>${esc(x.sym)} <span class="act ${x.lv === 2 ? 'warn' : 'flat'}" style="${x.lv >= 3 ? 'background:rgba(239,68,68,.18);color:#ef4444' : x.lv === 0 ? 'color:var(--text)' : ''}">${x.lv >= 3 ? '要處理' : x.lv === 2 ? '注意' : x.lv === 1 ? '系統外' : '✓ 一致'}</span> <span class="note">${x.kind === 'u' ? '美股' : '加密'} · ${srcT(x)}</span></b><span>${esc(x.st)}</span></div>
+      <div class="px num">${x.r ? `<div>${fmt.price(x.r.L.c)}</div><div class="mute">50 日線 ${fmt.price(x.r.L.ma)}</div>${(a => a == null || !(x.r.L.held > 0 || x.r.L.enter) || x.lv >= 3 ? '' : `<div class="${a < EXIT_NEAR_ATR ? 'warn' : 'mute'}" style="font-size:12px">離線 ${atrTxt(a)} ATR</div>${(X => X ? `<div class="mute" style="font-size:12px">出場 ≤ ${fmt.price(X)}</div>` : '')(nextExitPx(x.r, x.kind))}`)(atrDist(x.r))}` : ''}</div></div>`).join('')
+    + `<p class="note" style="margin-top:6px">對照用 50 日均線卡同一份日線（${Dc ? '加密 ' + md(Dc) : ''}${Dc && D ? '、' : ''}${D ? '美股 ' + md(D) : ''} 收盤）。只看做多部位；系統規則：收盤跌破 50 日線全賣、硬停損＝進場價 − 1.5×ATR14。這裡只提醒，要不要賣自己決定，賣了記得在交易計畫按「平倉」。</p>`;
+  if (R.some(x => x.near) && el.firstElementChild) el.firstElementChild.insertAdjacentHTML('afterend', `<div class="warnl" style="margin:-2px 0 6px">🎯 ${R.filter(x => x.near).map(x => esc(x.sym)).join('、')} 離 50 日線不到 1 個 ATR：這類持倉歷史上約一半在 5 個交易日內收盤跌破 50 日線出場（天天 12-25 ㉚；離線 2 個 ATR 以上只有 3～6%），先有心理準備。機械性提醒、不是新規則</div>`); // 天天 12-25 ㉚（獨立一行，免得和 top3 改同一段）
+}
+// 飆漲觀察欄（使用者 12-24 新主軸「找飆股、飆幣」，天天 12-24 第 4 輪⑱建議；任務池皮皮第 1 項「未通過前先做資料準備」）：
+// 每列加「20 日漲幅比 50 檔中位多幾個百分點」「離 50 日線在 50 檔排第幾」「收盤是不是 55 日新高」。只是資料、不是訊號：
+// 天天⑱只有「加密離 50 日線越遠越容易續飆」兩半過門檻（AUC 0.62／0.69），美股 6 個特徵都沒過；篩選條件要等天天主軸 3 回測過才會變成「飆漲潛力榜」
+const SURGE_TOP = 0.2; // 前 20%（天天下一輪要驗的事先條件：離 50 日線 ≥ 當天 50 檔前 20%）
+function surgeCols(bars) { // 只用當天（含）以前的已收盤 K
+  const n = bars.length; if (n < 2) return { r20: null, hi55: false };
+  const c = bars[n - 1].c;
+  const r20 = n > 20 && bars[n - 21].c > 0 ? (c / bars[n - 21].c - 1) * 100 : null;
+  let hi = -Infinity; for (let i = Math.max(0, n - 55); i < n - 1; i++) hi = Math.max(hi, bars[i].c);
+  return { r20, hi55: n >= 55 && c >= hi };
+}
+function surgeRank(kind, ok) { // 在同一個市場、K 線沒停更的檔裡排名；結果掛在每列上給 surgeHtml 用
+  // r3（皮皮 12-25）：和天天 surge-screen／每週觀察名單同一個定義——只拿「最新一天有 K」的檔排名（落後一天的用舊收盤，不排名），
+  // 「前 20%」還要收在 50 日線上方（弱勢時前 20% 門檻會是負的，不能把線下的也標前 20%）
+  const T = ok.length ? Math.max(...ok.map(r => r.L.t)) : null, Q = ok.filter(r => r.L.t === T);
+  ok.forEach(r => { r.sg = r.L.t === T ? null : { lag: true }; });
+  const R = Q.filter(r => r.r20 != null).map(r => r.r20).sort((a, b) => a - b);
+  const med = R.length ? (R.length % 2 ? R[(R.length - 1) / 2] : (R[R.length / 2 - 1] + R[R.length / 2]) / 2) : null;
+  const D = Q.map(r => ({ r, d: r.L.c / r.L.ma - 1 })).sort((a, b) => b.d - a.d);
+  const RS = Q.filter(r => r.r20 != null).map(r => r).sort((a, b) => b.r20 - a.r20);
+  D.forEach((x, i) => { x.r.sg = { n: D.length, dRank: i + 1, dTop: x.d > 0 && i < Math.ceil(D.length * SURGE_TOP), rs: med != null && x.r.r20 != null ? x.r.r20 - med : null, rsRank: RS.indexOf(x.r) + 1 || null, med }; });
+}
+function surgeHtml(r, kind) {
+  const G = r.sg; if (!G) return '';
+  if (G.lag) return `<span class="mute" style="display:block;margin-top:2px">🚀 K 線比其他檔晚 ${relLag(r, kind) || 1} ${kind === 'u' ? '個交易日' : '天'}，今天不參加飆漲排名${r.hi55 ? ' · <b style="display:inline;color:var(--accent)">收盤 55 日新高</b>' : ''}</span>${chasedHtml(r, kind)}`;
+  const p = [];
+  if (G.rs != null) p.push(`20 日相對強度 <b style="display:inline" class="${G.rs >= 0 ? 'up' : 'down'}">${G.rs >= 0 ? '+' : ''}${G.rs.toFixed(1)} 點</b>（20 日 ${fmt.pct(r.r20, 1)}，中位 ${fmt.pct(G.med, 1)}，第 ${G.rsRank}/${G.n}）`);
+  p.push(`離 50 日線第 ${G.dRank}/${G.n}${G.dTop ? ` <span class="act ${kind === 'c' ? 'warn' : 'flat'}" style="display:inline">前 ${Math.round(SURGE_TOP * 100)}%</span>` : ''}`);
+  if (r.hi55) p.push('<b style="display:inline;color:var(--accent)">收盤 55 日新高</b>');
+  if (G.dTop && r.hi55) p.push('<span class="act warn" style="display:inline">觀察名單 S2</span>（前 20%＋55 日新高；天天回測沒過門檻，歷史上約 85% 在 20 天內沒飆；照規則買進的平均 R 也沒有比一般買進訊號好（天天 12-25 ⑨），只是觀察、不是比較好的進場點）');
+  return `<span class="mute" style="display:block;margin-top:2px">🚀 ${p.join(' · ')}</span>${chasedHtml(r, kind)}`;
+}
+// 已漲過飆漲門檻（天天 12-25 第 4 輪⑫建議）：20 日漲幅已達飆漲定義（加密 ≥50%、美股 ≥30%，同天天⑰）的列加灰字，
+// 免得把 🚀 當追價訊號。⑫：剛漲滿門檻那天收盤買、抱 20 根，中位數不比一般檔日好，抱的過程常先回檔。只提醒、不擋單
+const SURGE_DONE = { c: 50, u: 30 };
+const CHASE_STAT = {
+  c: '之後 20 天中位 −4.4%，一般檔日 −3.2%；抱的過程中位最深回檔約 15%',
+  u: '之後 20 天中位 +2.0%，一般檔日 +0.6%，但後半段輸一般；抱的過程中位最深回檔約 5%'
+};
+function chasedHtml(r, kind) {
+  const k = kind === 'u' ? 'u' : 'c'; if (!(r && r.r20 >= SURGE_DONE[k])) return '';
+  return `<span class="mute" style="display:block;margin-top:2px">⏳ 已漲過飆漲門檻（20 日 ${fmt.pct(r.r20, 1)}，門檻 +${SURGE_DONE[k]}%）：歷史上${CHASE_STAT[k]}（天天 12-25 ⑫，追高沒有穩定優勢）。只提醒、不擋單，🚀 不是追價訊號</span>`;
+}
+// 隔天開盤才成交（天天 12-25 第 5 輪⑯建議）：美股訊號用收盤算，實際最快隔天開盤才買得到。股數照試算不變（每股風險＝1.5×ATR14），
+// 停損要改成「實際成交價 − 1.5×ATR14」；若沿用試算的停損價，跳空高開時每筆實際風險會超過 1%。只對美股、只對準備進場的列，只提醒、不擋
+const GAP_STAT = '後半段（2026-03～12）進場訊號隔天跳空高開超過 1% 約 2 成（19.5%），回測每筆約少 0.2 個百分點';
+function nextOpenHtml(r) {
+  const L = r.L; if (!(L.enter || (L.up && !L.inTrend)) || L.exitAll || L.held > 0 && !L.enter) return '';
+  const P = riskPlan(r); if (!P) return '';
+  const d = 1.5 * r.atr, o1 = L.c * 1.01, mult = (d + o1 - L.c) / d;
+  return `<span class="mute" style="display:block;margin-top:2px">⏱ 上面用 ${fmt.price(L.c)} 收盤算；美股最快隔天開盤才成交。<span style="color:var(--text)">股數照試算，停損改成「實際成交價 − ${fmt.price(d)}」</span>（1.5×ATR14）。若開盤高 1%（${fmt.price(o1)}）卻沿用停損 ${fmt.price(P.stop)}，這筆實際風險會變成 ${(P.rp * mult).toFixed(2)}%（天天 12-25 ⑯：${GAP_STAT}）。只提醒、不擋單</span>`;
+}
+function surgeNoteHtml(kind) {
+  return `<div class="note" style="margin-bottom:6px">🚀 飆漲觀察欄（只是資料、不是買賣訊號）：每列多了「20 日相對強度」（20 日漲幅減 ${kind === 'u' ? '美股' : '加密'}前 50 中位數）、「離 50 日線排名」與「收盤 55 日新高」。天天 12-24 回測：${kind === 'c' ? '加密「離 50 日線越遠，接下來 20 天越容易再漲 50%」前後兩半都成立，但只有 36 波、試了 8 個特徵，還不足以改規則' : '美股這幾個價格特徵都沒有分辨力，看看就好'}；篩選條件驗過後才會做成「飆漲潛力榜」。天天 12-25 ㉗：20 日漲幅前 5 名，下一個 20 天還留在前 10 的比例只有美股前半段明顯高於隨機（36% 對 20%），美股後半（22%）和加密都接近隨機——「最近漲最多」不是挑檔理由。</div>`;
+}
+// 市場寬度（皮皮 12-23 第 4 輪自提）：前 50 名有幾檔收在 50 日線上方。美股另算 5 個交易日前的檔數看方向。
+// 天天 12-23 ⑥⑳：美股這套系統在 2026-08～12 單獨跑最大回撤 −31.4%，那段時間站上 50 日線的檔數一路變少——下單前先看大環境。只顯示、不擋
+function breadthAt(bars, back) { // back＝往前幾根；回傳 true/false/null（資料不夠）
+  const n = bars.length - back; if (n < MA50.maLen) return null;
+  let s = 0; for (let i = n - MA50.maLen; i < n; i++) s += bars[i].c; return bars[n - 1].c > s / MA50.maLen;
+}
+function breadthHtml(kind, ok) {
+  if (!ok.length) return '';
+  surgeRank(kind, ok);
+  const up = ok.filter(r => r.L.c > r.L.ma).length, pct = up / ok.length * 100;
+  let prev = '';
+  if (kind === 'u' && state.us50bars) {
+    const v = ok.map(r => state.us50bars[r.sym] ? breadthAt(state.us50bars[r.sym], 5) : null).filter(x => x != null);
+    if (v.length >= ok.length * 0.8) { const p5 = v.filter(Boolean).length, d = up - p5; prev = ` · 5 個交易日前 ${p5} 檔（${d > 0 ? '+' + d : d < 0 ? d : '持平'}${d ? ' 檔' : ''}）`; }
+  }
+  const lvl = pct >= 60 ? ['偏強', 'up'] : pct <= 30 ? ['偏弱', 'down'] : ['中性', 'flat'];
+  return `<div class="note" style="margin-bottom:6px">📊 市場寬度：${kind === 'u' ? '美股' : '加密'}前 50 有 <b style="display:inline;color:var(--text)">${up}/${ok.length}</b> 檔收在 50 日線上方（${pct.toFixed(0)}%）<span class="act ${lvl[1]}" style="margin-left:4px">${lvl[0]}</span>${prev}${pct <= 30 ? '。多數標的在 50 日線下方，照規則每筆 1% 風險就好，別自己加碼（天天 12-23 回測：美股系統在 2026-08～12 寬度變差時最大回撤 −31.4%）' : ''}</div>`;
+}
+// 資料新鮮度（皮皮 12-23 第 3 輪自提）：兩個市場的最新 K 線一起列在最上面，看加密時也知道美股資料落後（12-23 美股缺 12-22 那根就是例子）
+function ma50FreshHtml() {
+  const C = state.ma50, U = state.ma50u, P = [];
+  const md = t => { const d = new Date(t * 1000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  if (C && C.barT) { const lg = cryptoLag(C.barT); P.push(`加密 K 線 <b style="display:inline;color:var(--text)">${md(C.barT)}</b>${lg ? `<b class="down" style="display:inline">（落後 ${lg} 天）</b>` : ' ✓'}`); }
+  if (U && U.barT) {
+    const B = usBehind(U.barT), n = B ? B.n : 0, wantDs = U.want != null ? new Date(U.want * 864e5).toISOString().slice(0, 10) : B && B.want;
+    const part = U.behind && U.behind.length && U.behind.length < U.rows.length ? `，${U.behind.length} 檔缺 ${mdTxt(wantDs)}：${U.behind.slice(0, 6).map(esc).join('、')}${U.behind.length > 6 ? '…' : ''}` : '';
+    P.push(`美股 K 線 <b style="display:inline;color:var(--text)">${md(U.barT)}</b>${n ? `<b class="down" style="display:inline">（落後 ${n} 個交易日，應有 ${mdTxt(B.want)}）</b>` : ' ✓'}${part}`);
+  }
+  if (!P.length) return '';
+  const lag = /class="down"/.test(P.join('')), part = /檔缺/.test(P.join('')), bad = lag || part;
+  return `<div class="${bad ? 'warnl' : 'note'}" style="margin-bottom:6px">${bad ? '⚠ ' : ''}資料新鮮度：${P.join(' · ')}${lag ? '。落後的市場今天的訊號是舊的，先別照著下單' : part ? '。缺最新一根的那幾檔，訊號是前一天的，先到 TradingView 確認' : ''}</div>`;
+}
+// 拆股／配股守門：資料源若沒做除權調整（例如 META 2027-01-19 起每股配 1 股 C 股，公司說 A 股會像一拆二），
+// 收盤會像腰斬、誤觸「跌破 50 日線」。開盤跳空與收盤都剛好接近 1/2、1/3…或 2、3 倍時，視為未調整，把之前的 K 線乘回同比例再算
+const SPLIT_K = [1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 2, 3, 4, 5, 10];
+function splitFix(bars) {
+  const fx = [];
+  for (let i = bars.length - 1; i > 0; i--) {
+    const p = bars[i - 1].c, rc = bars[i].c / p, ro = bars[i].o / p;
+    if (!(p > 0) || Math.abs(Math.log(rc)) < 0.5) continue; // 單日漲跌不到約 ±40% 不檢查
+    const k = SPLIT_K.find(k => Math.abs(rc / k - 1) < 0.12 && Math.abs(ro / k - 1) < 0.12);
+    if (!k) continue;
+    for (let j = 0; j < i; j++) { const b = bars[j]; b.o *= k; b.h *= k; b.l *= k; b.c *= k; }
+    fx.push({ t: bars[i].t, k });
+  }
+  return fx;
+}
+const splitTxt = f => { const d = new Date(f.t * 1000), r = f.k < 1 ? `1 拆 ${Math.round(1 / f.k)}` : `${Math.round(f.k)} 併 1`; return `${d.getUTCMonth() + 1}/${d.getUTCDate()} 疑似 ${r} 未調整`; };
+function planSplitK(sym, p) { // 計畫進場價和資料裡進場那天的收盤差了一個拆股比例 → 回傳 { k: 價格倍數, c: 那天收盤 }，否則 null
+  const b = (state.us50bars || {})[sym], t0 = (p.openedAt || p.created || 0) / 1000; if (!b || !b.length || !t0 || !(+p.entry > 0)) return null;
+  const x = b.find(z => z.t + 864e2 > t0); if (!x) return null;
+  const k = x.c / +p.entry; if (Math.abs(Math.log(k)) < 0.5) return null;
+  const q = SPLIT_K.find(z => Math.abs(k / z - 1) < 0.12); return q ? { k: q, c: x.c } : null;
+}
+// 疑似公司行動（天天 12-25 第 8 輪建議，為 META 配 C 股先準備；r12：天天 12-25 ㉖查到 Meta 已同意訴訟期間不發 C 股，審判 2027-04-19，1 月不會發生）：splitFix 只認得剛好 1/2、1/3… 的比例；
+// 單日收盤跌超過 40%（或漲超過 67%）但比例對不上的，可能是配股（A 股不一定剛好砍半）、還沒調整的公司行動或資料錯誤。
+// 最新一根是這種 K → 先不出買賣訊號、列「人工確認」（真的暴跌時，1.5×ATR14 硬停損早就觸發，不靠 50 日線出場）；
+// 50 根內較舊的只加註（均線含這根），訊號照常。要和 tools/ma50_signals.py 的 ca_check() 一致
+// r11（天天 12-25 第 9 輪㉓建議）：splitFix 若是在「最新一根」自動還原，也一樣列人工確認、當天不出訊號——
+// 12% 容許誤差下，0.55 倍這種非整數比例會被當成 1 拆 2 修掉（剩約 10% 落差），真的開盤腰斬也可能被誤當拆股；較舊的 K 照常自動修
+const CA_JUMP = 0.6;
+function caCheck(bars, fx) { // 在 splitFix 之後呼叫；fx＝splitFix 的結果。回傳 { last: 最新一根疑似 {t, r, fix?}, old: [50 根內較舊的] }
+  const out = { last: null, old: [] }, n = bars.length, f = (fx || []).find(z => n && z.t === bars[n - 1].t);
+  if (f) out.last = { t: f.t, r: f.k, fix: true };
+  for (let i = Math.max(1, bars.length - MA50.maLen); i < bars.length; i++) {
+    const p = bars[i - 1].c, r = bars[i].c / p; if (!(p > 0) || !(r > 0)) continue;
+    if (r <= CA_JUMP || r >= 1 / CA_JUMP) { const x = { t: bars[i].t, r }; if (i === bars.length - 1) out.last = out.last || x; else out.old.push(x); }
+  }
+  return out;
+}
+const caTxt = x => { const d = new Date(x.t * 1000); return x.fix ? splitTxt({ t: x.t, k: x.r }) : `${d.getUTCMonth() + 1}/${d.getUTCDate()} 單日${x.r < 1 ? '跌' : '漲'} ${Math.abs((x.r - 1) * 100).toFixed(0)}%`; };
+function caHtml(r) {
+  if (r.ca && r.ca.fix) { const W = r.caL ? ma50Act(r.caL)[0] : '';
+    return `<span class="warnl" style="display:block;margin-top:2px">⚠ 疑似拆股已自動還原，請人工確認：最後一根 ${esc(caTxt(r.ca))}，App 已把之前的 K 乘回同比例再算${W ? `（還原後系統會說「${esc(W)}」）` : ''}。但比例不一定準（例如掉到 0.55 倍也會被當成 1 拆 2），真的開盤腰斬也可能被誤判，所以今天先不出買賣訊號；先查公司公告確認有沒有拆股，到 TradingView 看還原後的走勢，明天資料源調整後就會恢復正常。持有的話記得把停損和數量換算成拆股後的數字。</span>`; }
+  if (r.ca) { const W = r.caL ? ma50Act(r.caL)[0] : '';
+    return `<span class="warnl" style="display:block;margin-top:2px">⚠ 疑似拆股／配股，人工確認：最後一根 ${esc(caTxt(r.ca))}，比例對不上一般拆股，可能是配股（例如 META 將來配 C 股；目前因訴訟暫停，最快 2027-04 審判後）、還沒調整的公司行動或資料錯誤。今天先不出買賣訊號${W && W !== '持有中' && W !== '空手' ? `（照原始資料系統會說「${esc(W)}」）` : ''}；先查公司公告和新聞、到 TradingView 看還原後的走勢。若真的是暴跌，你的硬停損應該已經觸發，照停損處理。</span>`; }
+  if (r.caOld && r.caOld.length) return `<span class="mute" style="display:block;margin-top:2px">⚠ ${esc(r.caOld.map(caTxt).join('、'))}，比例對不上一般拆股：50 日線含這根，若是配股或資料錯誤，訊號會失真，先查新聞確認</span>`;
+  return '';
+}
+// ATR14：最近 14 根真實波幅的簡單平均（和天天 12-22 日報⑥⑨回測一致）
+function atr14(bars) {
+  if (!bars || bars.length < 15) return null;
+  let s = 0; for (let i = bars.length - 14; i < bars.length; i++) { const b = bars[i], p = bars[i - 1].c; s += Math.max(b.h - b.l, Math.abs(b.h - p), Math.abs(b.l - p)); }
+  return s / 14;
+}
+// 1% 風險倉位試算＝交易規則第 2 條：停損＝進場價 − 1.5×ATR14（硬停損，下單就掛），用這個距離算倉位；槓桿上限 3 倍（第 3 條）。
+// 算法和 tools/ma50_signals.py 的 plan() 一致：進場＝最後收盤、倉位＝min(帳戶×風險% ÷ 停損距離, 帳戶×3)。帳戶與每筆風險 % 讀部位頁的風控設定
+function riskPlan(r) {
+  const L = r.L; if (!r.atr || !(L.c > 0)) return null;
+  const A = +state.risk.acct || 0, rp = +state.risk.riskPct || 1, stop = L.c - 1.5 * r.atr, sp = (L.c - stop) / L.c;
+  if (!(A > 0) || !(sp > 0)) return null;
+  const risk = A * rp / 100, want = risk / sp, cap = RULE.lev, pos = Math.min(want, A * cap);
+  return { A, rp, stop, sp, risk, want, pos, lev: pos / A, capped: want > A * cap + 1e-9, cap };
+}
+function riskCalcHtml(r) {
+  const L = r.L; if (L.exitAll || !(L.held > 0 || (L.up && !L.inTrend))) return '';
+  const P = riskPlan(r); if (!P) return '';
+  return `<span style="display:block;margin-top:2px">${P.rp}% 風險試算：停損 <b style="display:inline">${fmt.price(P.stop)}</b>（進場 ${fmt.price(L.c)} − 1.5×ATR14，距離 ${(P.sp * 100).toFixed(1)}%）· 帳戶 ${fmt.big(P.A)} 每筆虧 ${fmt.big(P.risk)} → 倉位 <b style="display:inline">${fmt.big(P.pos)}</b>、槓桿 <b class="${P.capped ? 'down' : ''}" style="display:inline">${P.lev.toFixed(1)} 倍</b>${P.capped ? `<b class="down" style="display:inline">（照 1% 要 ${fmt.big(P.want)}，超過 ${P.cap} 倍上限，最多 ${fmt.big(P.A * P.cap)}）</b>` : ''} · 收盤跌破 50 日線 ${fmt.price(L.ma)} 也全賣</span>`;
+}
+// 美股交易日工具（週末＋NYSE_DAYS 的休市日不算）
+const isTradeDay = ds => { const w = new Date(ds + 'T12:00:00Z').getUTCDay(); return w > 0 && w < 6 && !NYSE_DAYS.some(x => x[0] === ds && x[1] === 'closed'); };
+const addDay = (ds, n) => new Date(Date.parse(ds + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function nextTradeDay(ds, dir = 1) { let d = addDay(ds, dir); while (!isTradeDay(d)) d = addDay(d, dir); return d; }
+function tradeDaysBetween(a, b) { let n = 0, d = a; while (d < b && n < 400) { d = addDay(d, 1); if (isTradeDay(d)) n++; } return n; } // a 之後到 b（含 b）有幾個交易日
+const mdTxt = ds => `${+ds.slice(5, 7)}/${+ds.slice(8, 10)}`;
+// 美股資料是否落後：美東收盤 16:00 後再寬限 6 小時，才要求有當天收盤
+function usBehind(barT, now = new Date()) {
+  if (!barT) return null;
+  const h = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(now), td = nyDay(now);
+  const want = isTradeDay(td) && h >= 22 ? td : nextTradeDay(td, -1), have = new Date(barT * 1000).toISOString().slice(0, 10);
+  return { n: have < want ? tradeDaysBetween(have, want) : 0, want };
+}
+// 下次財報（earnings.json，手動維護在 main 分支；官方確認優先，未確認標灰）。
+// 交易規則第 5 條（依據天天⑭；天天 12-23 ②擴大到 30 檔後還差 0.3 個百分點沒過門檻，主管可能降為提醒——改 earnBlock() 一處即可）
+async function loadEarnFile() {
+  const bust = '?h=' + Math.floor(Date.now() / 36e5);
+  let j = await getJSON('https://raw.githubusercontent.com/Zac9319/invest-radar/main/earnings.json' + bust, 36e5).catch(() => null);
+  if (!j || !Array.isArray(j.list)) j = await getJSON('./earnings.json' + bust, 36e5).catch(() => null);
+  state.earnJ = { at: Date.now(), list: j && Array.isArray(j.list) ? j.list : [], updated: j?.updated || null };
+}
+function earnInfo(sym, now = new Date()) {
+  const tdE = state.earn && state.earn[sym], e = (state.earnJ?.list || []).find(x => x.sym === sym) || (tdE && tdE.date ? { sym, date: tdE.date, time: /before/i.test(tdE.time || '') ? 'bmo' : /after/i.test(tdE.time || '') ? 'amc' : '', confirmed: false, src: 'Twelve Data' } : null); // 檔案沒有時，退而用自選清單的 Twelve Data 財報日（當作未確認）
+  if (!e || !/^\d{4}-\d\d-\d\d$/.test(e.date || '')) return null;
+  const react = e.time === 'amc' ? nextTradeDay(e.date) : e.date, today = nyDay(now); // 盤後公布 → 隔一個交易日才反應
+  if (react < today) return null;
+  return { ...e, react, n: tradeDaysBetween(today, react) }; // n＝距反應日還有幾個交易日（0＝今天就是反應日）
+}
+function earnHtml(r) {
+  const E = earnInfo(r.sym); if (!E) return '';
+  const L = r.L, when = `${mdTxt(E.date)}${E.time === 'amc' ? ' 盤後' : E.time === 'bmo' ? ' 盤前' : ''}`, ok = E.confirmed;
+  const base = `<span style="display:block;margin-top:2px;${ok ? '' : 'opacity:.6'}">下次財報 ${when}（${ok ? '官方確認' : '預估，未確認'}）· 距反應日 ${E.n} 個交易日</span>`;
+  let w = '';
+  if (L.held > 0 && !L.exitAll && !L.enter && E.n <= 1) w = E.n === 1 ? `明天 ${mdTxt(E.react)} 是財報反應日：交易規則第 5 條，今天收盤前先出場` : `今天是財報反應日，留意跳空`;
+  else if ((L.enter || (L.up && !L.inTrend)) && E.n <= EARN_PRE) w = ok ? `財報前 ${E.n} 個交易日：交易規則第 5 條，財報前 ${EARN_PRE} 個交易日不新進場（部位頁會擋下）` : `財報前 ${E.n} 個交易日（預估日）：官方確認前先查公司 IR，確認在 ${EARN_PRE} 個交易日內就不新進場`;
+  return base + (w ? `<span class="warnl" style="display:block;margin-top:2px">⚠ ${w}${ok ? '' : '（日期未確認）'}</span>` : '');
+}
+// 財報先出場日（天天 12-24 第 5 輪㉒建議）：交易規則第 5 條「持有中的，財報日前一天收盤先出場」＋「財報前 10 個交易日不新進場」。
+// 只用 earnings.json 官方確認的日期（未確認的不顯示日期，避免拿預估日安排出場）。出場日＝反應日前一個交易日；起擋日＝反應日往回第 10 個交易日（和 earnBlock() 的 n ≤ 10 同一天）
+function earnExit(sym, now = new Date()) {
+  if (typeof earnInfo !== 'function') return null;
+  const E = earnInfo(sym, now); if (!E || !E.confirmed) return null;
+  let from = E.react; for (let i = 0; i < EARN_PRE; i++) from = nextTradeDay(from, -1);
+  return { ...E, exit: nextTradeDay(E.react, -1), from };
+}
+function earnExitHtml(sym, held = true) {
+  const X = earnExit(sym); if (!X) return '';
+  const when = `${mdTxt(X.date)}${X.time === 'amc' ? ' 盤後' : X.time === 'bmo' ? ' 盤前' : ''}`;
+  if (X.n === 0) return `<span class="warnl" style="display:block;margin-top:2px">⚠ 今天 ${mdTxt(X.react)} 是 ${esc(sym)} 財報反應日（${when}）：照交易規則第 5 條，昨天收盤就該先出場${held ? '，還持有的話留意跳空' : ''}</span>`;
+  if (X.n === 1) return `<span class="warnl" style="display:block;margin-top:2px">⛔ 今天 ${mdTxt(X.exit)} 收盤前先出場：${esc(sym)} 財報 ${when}（官方確認），交易規則第 5 條</span>`;
+  const soon = X.n <= 3;
+  return `<span style="display:block;margin-top:2px${soon ? ';color:var(--accent)' : ''}">📅 財報先出場 <b style="display:inline">${mdTxt(X.exit)} 收盤</b>（財報 ${when}，官方確認）· ${X.from <= nyDay() ? '已在 ' : ''}${mdTxt(X.from)} 起擋新單 · 距出場日 ${X.n - 1} 個交易日</span>`;
+}
+function earnBump(o) { // 持倉 vs 系統：今天就是出場日（或已到反應日）還持有 → 升為「要處理」
+  if (o.kind !== 'u') return o;
+  const X = earnExit(o.sym); if (!X || X.n > 1 || o.lv >= 4) return o;
+  return { ...o, lv: 4, c: 'down', st: (X.n === 1 ? `今天收盤前先出場：財報 ${mdTxt(X.date)}${X.time === 'amc' ? ' 盤後' : X.time === 'bmo' ? ' 盤前' : ''}（交易規則第 5 條）` : `今天是財報反應日，照規則昨天就該出場`) + '。' + o.st };
 }
 let ma50uBusy = false;
 async function loadMa50u(force) {
   if (ma50uBusy) return;
   const tv = state.set.ma50Vol || 40;
   ma50uBusy = true;
+  if (!state.earnJ || Date.now() - state.earnJ.at > 6 * 36e5) { await loadEarnFile(); try { renderHold(); renderToday(); } catch (e) {} } // 部位頁的「財報先出場日」也要用，載到就重畫一次
   try {
     const j = await getJSON('https://raw.githubusercontent.com/Zac9319/invest-radar/data/us50.json?h=' + Math.floor(Date.now() / (force ? 6e4 : 18e5)), force ? 6e4 : 18e5);
     if (!(force || !state.ma50u || state.ma50u.updated !== j.updated || state.ma50u.tv !== tv)) { state.ma50u.at = Date.now(); ma50uBusy = false; return renderMa50(); }
     const rows = (j.list || []).map(x => {
       const bars = x.t.map((t, i) => ({ t: t * 86400, o: x.o[i], h: x.h[i], l: x.l[i], c: x.c[i] }));
       if (bars.length < MA50.maLen + 2) return { id: x.sym, sym: x.sym, rank: x.rank, miss: true };
+      const fx = splitFix(bars), ca = caCheck(bars, fx);
       (state.us50bars = state.us50bars || {})[x.sym] = bars;
-      const run = ma50Run(bars, tv);
-      return { id: x.sym, sym: x.sym, name: x.name, rank: x.rank, stale: x.stale, L: run[run.length - 1], st: ma50Stats(bars, run) };
+      const run = ma50Run(bars, tv), L0 = run[run.length - 1];
+      return { id: x.sym, sym: x.sym, name: x.name, rank: x.rank, stale: x.stale, split: fx, ca: ca.last, caOld: ca.old, caL: ca.last ? L0 : null, L: ca.last ? { ...L0, enter: false, exitAll: false, adjust: false, addUp: false } : L0, atr: atr14(bars), ...surgeCols(bars), st: ma50Stats(bars, run) };
     });
     (j.fails || []).filter(s => !rows.some(r => r.sym === s)).forEach(s => rows.push({ id: s, sym: s, miss: true }));
     const ok = rows.filter(r => !r.miss);
-    state.ma50u = { tv, updated: j.updated, at: Date.now(), rows, barT: ok.length ? Math.max(...ok.map(r => r.L.t)) : null };
+    state.ma50u = { tv, updated: j.updated, at: Date.now(), rows, barT: ok.length ? Math.max(...ok.map(r => r.L.t)) : null, behind: Array.isArray(j.behind) ? j.behind : ok.length ? ok.filter(r => r.L.t < Math.max(...ok.map(x => x.L.t))).map(r => r.sym) : null, want: j.want != null ? j.want : Array.isArray(j.behind) || !ok.length ? null : Math.round(Math.max(...ok.map(r => r.L.t)) / 864e2) }; // 沒有 behind 時（us50.yml 第 1 版）改用「比最新一根舊」的檔 // behind／want：us50.yml 第 2 版起才有
     delete state.ma50uErr;
-    const buy = ok.filter(r => r.L.enter).map(r => r.sym), sell = ok.filter(r => r.L.exitAll).map(r => r.sym);
+    const okF = ok.filter(r => !isStaleRow(r, 'u')), buy = okF.filter(r => r.L.enter).map(r => r.sym), sell = okF.filter(r => r.L.exitAll).map(r => r.sym);
     if (buy.length || sell.length) notify('📈 美股 50 日均線系統：今日訊號', [buy.length ? '買進 ' + buy.join('、') : '', sell.length ? '賣出 ' + sell.join('、') : ''].filter(Boolean).join('；'), 'ma50u:' + state.ma50u.barT);
   } catch (e) { state.ma50uErr = /404/.test(e.message) ? '美股數據還在準備，GitHub 排程第一次跑完後就會出現（約幾分鐘）' : '美股數據讀取失敗：' + e.message; }
   ma50uBusy = false;
@@ -2657,8 +3204,23 @@ const ECO_MAP = [
   [/building permits|housing starts|home sales/i, '房市數據', 1, '短線交易基本上可以忽略'],
   [/empire state|philly fed|flash .* pmi|durable goods|trade balance|crude oil|bond auction|note auction/i, null, 1, '']
 ];
-// FOMC 決議時間（UTC）。2027 年為聯準會公布的暫定日期
-const FOMC_UTC = ['2026-12-09T19:00', '2027-01-27T19:00', '2027-03-17T18:00', '2027-04-28T18:00', '2027-06-09T18:00'];
+// FOMC 決議時間（UTC）。2027 年依聯準會 2026-11-12 修訂行程：共 8 次決議，原 12 月會議提前到 11-16～17；10-26～27 只談政策框架、不做決議，所以不列
+const FOMC_UTC = ['2026-12-09T19:00', '2027-01-27T19:00', '2027-03-17T18:00', '2027-04-28T18:00', '2027-06-09T18:00', '2027-07-28T18:00', '2027-09-15T18:00', '2027-11-17T19:00'];
+// FOMC 會議紀要：決議後 3 週的週三 14:00（美東）公布。日期依此規則推算，聯準會行事曆公布後以官方為準
+const FOMC_MIN_UTC = FOMC_UTC.map(s => { const d = new Date(Date.parse(s + ':00Z') + 21 * 864e5), y = d.getUTCFullYear(), m = d.getUTCMonth(), dd = d.getUTCDate(); return Date.UTC(y, m, dd, 14 - nyOffset(Date.UTC(y, m, dd, 12))); });
+// NYSE 休市與提早收盤（美東日期）。來源：NYSE 2026–2028 休市與提早收盤公告（天天 12-22 日報③⑪核對）
+const NYSE_DAYS = [
+  ['2026-12-24', 'early', '平安夜'], ['2026-12-25', 'closed', '聖誕節'],
+  ['2027-01-01', 'closed', '元旦'], ['2027-01-18', 'closed', '馬丁路德金紀念日'], ['2027-02-15', 'closed', '華盛頓誕辰'], ['2027-03-26', 'closed', '耶穌受難日'],
+  ['2027-05-31', 'closed', '陣亡將士紀念日'], ['2027-06-18', 'closed', '六月節（補假）'], ['2027-07-05', 'closed', '獨立紀念日（補假）'], ['2027-09-06', 'closed', '勞動節'],
+  ['2027-11-25', 'closed', '感恩節'], ['2027-11-26', 'early', '感恩節隔天'], ['2027-12-24', 'closed', '聖誕節（補假）']
+];
+function nyOffset(t) { // 美東與 UTC 的時差（小時，-5 或 -4）
+  const h = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(t));
+  const d = (h - new Date(t).getUTCHours() + 24) % 24; return d > 12 ? d - 24 : d;
+}
+const nyDay = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+const nyseToday = (now = new Date()) => NYSE_DAYS.find(x => x[0] === nyDay(now));
 let ecoAll = false, ecoTry = 0;
 function ecoInfo(title, impact) {
   const m = ECO_MAP.find(x => x[0].test(title));
@@ -2684,7 +3246,17 @@ function ecoEvents() {
   FOMC_UTC.map(s => Date.parse(s + ':00Z')).filter(t => t > now - 36e5 && t < now + 60 * 864e5).forEach(t => {
     if (!L.some(x => /federal funds rate|fomc statement/i.test(x.title) && Math.abs(x.t - t) < 864e5)) L.push({ t, title: 'FOMC Rate Decision', fc: '', pv: '', ...ecoInfo('Federal Funds Rate') });
   });
-  return L.filter(x => x.t > now - 36e5).sort((a, b) => a.t - b.t);
+  FOMC_MIN_UTC.filter(t => t > now - 36e5 && t < now + 60 * 864e5).forEach(t => {
+    if (!L.some(x => /fomc meeting minutes/i.test(x.title) && Math.abs(x.t - t) < 864e5)) L.push({ t, title: 'FOMC Meeting Minutes', fc: '', pv: '', est: true, ...ecoInfo('FOMC Meeting Minutes') });
+  });
+  NYSE_DAYS.forEach(([d, k, nm]) => {
+    const [y, m, dd] = d.split('-').map(Number), t0 = Date.UTC(y, m - 1, dd, 12), off = nyOffset(t0);
+    const t = k === 'early' ? Date.UTC(y, m - 1, dd, 13 - off) : Date.UTC(y, m - 1, dd, 9 - off, 30);
+    if (t > now - 12 * 36e5 && t < now + 60 * 864e5) L.push(k === 'early'
+      ? { t, title: 'NYSE Early Close', zh: `美股提早收盤（${nm}）`, lvl: 2, tip: `美東 13:00 收盤（${tzLbl()}時間 ${new Date(t).getHours()}:00），` + '成交量低、價格容易被少量單推動；加密照常交易', fc: '', pv: '' }
+      : { t, allDay: true, title: 'NYSE Holiday', zh: `美股休市（${nm}）`, lvl: 2, tip: '美股全天不開盤，美股訊號順延到下一個交易日；加密照常 24 小時交易，流動性通常較薄', fc: '', pv: '' });
+  });
+  return L.filter(x => x.t > now - (x.allDay ? 12 * 36e5 : 36e5)).sort((a, b) => a.t - b.t);
 }
 const ecoLeft = ms => { const m = Math.max(0, Math.round(ms / 60e3)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? `${d} 天 ${h} 小時` : h ? `${h} 小時 ${m % 60} 分` : `${m} 分鐘`; };
 const ecoNextBig = (within = Infinity) => ecoEvents().find(x => x.lvl === 3 && x.t > Date.now() && x.t - Date.now() < within);
@@ -2694,12 +3266,13 @@ function renderEco() {
   const show = E.filter(x => ecoAll || x.lvl >= 2), big = ecoNextBig(), soon = big && big.t - now < 2 * 36e5;
   const lv = { 3: ['高', 'down'], 2: ['中', 'warn'], 1: ['低', 'flat'] };
   const row = x => { const d = new Date(x.t), past = x.t < now;
-    return `<div class="ev" style="${past ? 'opacity:.5' : ''}"><div class="d">${d.getMonth() + 1}/${d.getDate()}<small>週${'日一二三四五六'[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</small></div>
-      <div><b>${esc(x.zh || x.title)}</b> <span class="act ${lv[x.lvl][1]}">${lv[x.lvl][0]}</span>${past ? ' <span class="note">已公布</span>' : ''}
+    const nd = x.allDay ? new Date(x.t - 12 * 36e5) : d; // 休市日以美東日期顯示（台北時間會跨到隔天晚上）
+    return `<div class="ev" style="${past && !x.allDay ? 'opacity:.5' : ''}"><div class="d">${x.allDay ? `${nd.getUTCMonth() + 1}/${nd.getUTCDate()}<small>美東週${'日一二三四五六'[nd.getUTCDay()]} 全日</small>` : `${d.getMonth() + 1}/${d.getDate()}<small>週${'日一二三四五六'[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</small>`}</div>
+      <div><b>${esc(x.zh || x.title)}</b> <span class="act ${lv[x.lvl][1]}">${x.allDay ? '休市' : /Early Close/.test(x.title) ? '提早收盤' : lv[x.lvl][0]}</span>${past && !x.allDay && !/^NYSE/.test(x.title) ? ' <span class="note">已公布</span>' : ''}${x.est ? ' <span class="note">日期依規則推算</span>' : ''}
       <div class="note">${x.zh ? esc(x.title) : ''}${x.fc ? ` · 預期 ${esc(x.fc)}` : ''}${x.pv ? ` · 前值 ${esc(x.pv)}` : ''}</div>${x.tip ? `<div class="note">${esc(x.tip)}</div>` : ''}</div></div>`; };
   el.innerHTML = (big ? `<div class="${soon ? 'warnl' : 'note'}" style="font-size:13px;margin-bottom:6px">${soon ? '⚠ ' : ''}下一個重大數據：<b style="color:var(--text)">${esc(big.zh || big.title)}</b>，還有 ${ecoLeft(big.t - now)}${soon ? '。公布前後 30 分鐘不建議開新倉' : ''}</div>` : '')
     + (show.length ? show.slice(0, 14).map(row).join('') : `<div class="empty">${hasFeed ? '接下來沒有中、高重要性的數據' : feedOk ? '本週的數據都公布完了，下週清單通常在週末更新' : '數據清單暫時讀不到'}</div>`)
-    + `<div class="flex" style="margin-top:8px">${feedOk && E.some(x => x.lvl < 2) ? `<button class="btn ghost sm" id="ecoAllBtn">${ecoAll ? '只看重要的' : '顯示次要數據'}</button>` : ''}<span class="sp"></span><span class="note">台北時間 · 高＝公布時常有大波動</span></div>`;
+    + `<div class="flex" style="margin-top:8px">${feedOk && E.some(x => x.lvl < 2) ? `<button class="btn ghost sm" id="ecoAllBtn">${ecoAll ? '只看重要的' : '顯示次要數據'}</button>` : ''}<span class="sp"></span><span class="note">${tzLbl()}時間 · 高＝公布時常有大波動</span></div>`;
   const b = $('#ecoAllBtn'); if (b) b.onclick = () => { ecoAll = !ecoAll; renderEco(); };
   // 清單讀不到或沒有未來數據時，自動展開 TradingView 完整日曆當備援
   const w = $('#tvCalWrap'); if (w && state.eco && !hasFeed && !w.dataset.auto) { w.dataset.auto = 1; w.open = true; loadTvCalendar(); }
@@ -2843,11 +3416,11 @@ if (location.protocol === 'about:' || /claudeusercontent|claude\.ai/.test(locati
 let startTab = 'today'; try { startTab = location.hash.slice(1) || 'today'; } catch (e) {}
 goTab(startTab);
 renderAllViews();
-loadAll();
+loadAll(); renderNetBar();
 setInterval(() => { if (!document.hidden) loadAll(); }, 5 * 60e3);
 setInterval(() => { if (!document.hidden) { renderSession(); renderEco(); ecoAlerts(); if (state.ma50 && state.ma50.day !== dayStartUTC()) loadMa50(); if (state.ma50u && Date.now() - state.ma50u.at > 30 * 60e3) loadMa50u(); if (Date.now() - (state.news?.at || 0) > 10 * 60e3) loadNews().catch(() => {}); } }, 30e3);
 setInterval(() => { if (!document.hidden) { fetchMarkets().then(d => { state.markets = d; checkAlerts(); }).catch(() => {}); hlCtx('xyz').then(x => { state.hlx = x; }).catch(() => {}); } }, 60e3);
-try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
 </script>
 </body>
 </html>

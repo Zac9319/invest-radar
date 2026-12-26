@@ -46,6 +46,44 @@ def plan(x, rs):
             f"建議部位 {notional:,.0f} 美金（約 {notional/EQ:.1f} 倍槓桿，觸停損約虧 {notional*dist:,.0f} 美金＝帳戶 {notional*dist/EQ*100:.1f}%）｜"
             f"策略目標倉位 {r['tgt']*100:.0f}%｜年化波動 {(r['vol'] or 0)*100:.0f}%｜20 日漲跌 {ch20:+.1f}%｜高於 SMA50 {(entry/r['ma']-1)*100:+.1f}%")
 
+# 拆股／配股守門（和 App 的 splitFix()、caCheck() 同一套，皮皮 12-25 第 8 輪；天天 12-25 第 8 輪建議，為 META 配 C 股先準備；天天㉖：訴訟期間暫停，最快 2027-04 審判後）
+#  ・單日收盤與開盤都剛好約 1/2、1/3…或 2、3 倍（誤差 12% 內）→ 視為資料源沒調整的拆股，把之前的 K 乘回同比例再算
+#  ・其餘單日收盤跌超過 40%（或漲超過 67%）→ 疑似配股或資料錯誤：最新一根是這種 K 就不出買賣訊號、改印「人工確認」
+#  ・r11（天天 12-25 第 9 輪㉓）：split_fix 在「最新一根」還原的也一樣人工確認、不出訊號（12% 容許誤差可能把 0.55 倍或真腰斬當成 1 拆 2）
+#    split_fix 把還原紀錄放在回傳 dict 的 '_fx'，ca_check 看到最新一根在裡面就回傳拆股比例；signals_log.py 只呼叫這兩個函式，所以自動一致
+SPLIT_K = [1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 2, 3, 4, 5, 10]
+CA_JUMP = 0.6
+
+def split_fix(x):
+    o, h, l, c = (list(x[k]) for k in ('o', 'h', 'l', 'c')); fx = []
+    for i in range(len(c) - 1, 0, -1):
+        p = c[i - 1]
+        if not p > 0 or not c[i] > 0: continue
+        rc, ro = c[i] / p, o[i] / p
+        if abs(math.log(rc)) < 0.5: continue
+        k = next((k for k in SPLIT_K if abs(rc / k - 1) < 0.12 and abs(ro / k - 1) < 0.12), None)
+        if k is None: continue
+        for j in range(i): o[j] *= k; h[j] *= k; l[j] *= k; c[j] *= k
+        fx.append((x['t'][i], k))
+    return dict(x, o=o, h=h, l=l, c=c, _fx=fx), fx
+
+def ca_check(x):  # split_fix 之後呼叫；回傳最新一根的比例（疑似才回傳）與 50 根內較舊的疑似日
+    c = x['c']; last = None; old = []
+    if c and any(t == x['t'][-1] for t, _ in x.get('_fx', [])): last = next(k for t, k in x['_fx'] if t == x['t'][-1])
+    for i in range(max(1, len(c) - MA), len(c)):
+        if not c[i - 1] > 0 or not c[i] > 0: continue
+        r = c[i] / c[i - 1]
+        if r <= CA_JUMP or r >= 1 / CA_JUMP:
+            if i == len(c) - 1: last = last or r
+            else: old.append((x['t'][i], r))
+    return last, old
+
+def day_of(t): return datetime.date(1970, 1, 1) + datetime.timedelta(days=t)
+
+# 下一根的出場價（皮皮 12-25 第 12 輪，和 App 的 nextExitPx() 同一套）：出場條件是「收盤 ≤ 當天 SMA50」，
+# 下一根的 SMA50＝(最近 49 根收盤＋下一根收盤)÷50 → 化簡成「下一根收盤 ≤ 最近 49 根收盤平均」。今天就能算出確定的價位，可先設價格提醒
+def exit_px(c): return sum(c[-(MA - 1):]) / (MA - 1) if len(c) >= MA - 1 else None
+
 # NYSE 休市（closed）與提早收盤（early），美東日期；和 App（皮皮待審 index.html 的 NYSE_DAYS）同一份
 NYSE_DAYS = {'2026-12-24': 'early', '2026-12-25': 'closed', '2027-01-01': 'closed', '2027-01-18': 'closed', '2027-02-15': 'closed',
              '2027-03-26': 'closed', '2027-05-31': 'closed', '2027-06-18': 'closed', '2027-07-05': 'closed', '2027-09-06': 'closed',
@@ -106,9 +144,13 @@ def check(url, label, kind, earn=None):
         d = json.load(urllib.request.urlopen(url, timeout=30))
     except Exception as e:
         print(f"[{label}] 讀不到資料：{e}"); return
-    upd = d.get('updated', '?'); hits = []; skipped = []; late = []; earn_exit = []; newest = None
+    upd = d.get('updated', '?'); hits = []; skipped = []; late = []; earn_exit = []; manual = []; quiet = []; newest = None
+    near = []  # 天天 12-25 ㉚：持有中、離 50 日線不到 1 個 ATR14 的檔（和 App 的 atrDist()／exitNearHtml() 同一套）
     for x in d.get('list', []):
         if len(x.get('c', [])) < 80: continue
+        fx, ca, ca_old = [], None, []
+        if kind == 'us':
+            x, fx = split_fix(x); ca, ca_old = ca_check(x)
         rs = run(x['o'], x['h'], x['l'], x['c']); r = rs[-1]
         day = datetime.date(1970, 1, 1) + datetime.timedelta(days=x['t'][-1])
         lag = (trade_days_between(day, want) if kind == 'us' else (want - day).days) if day < want else 0
@@ -122,9 +164,21 @@ def check(url, label, kind, earn=None):
             earn_exit.append(f"{x['sym']} 財報 {e['date']}{'盤後' if e.get('time') == 'amc' else '盤前' if e.get('time') == 'bmo' else ''}"
                              f"{'' if e.get('confirmed') else '（預估、未確認）'}，反應日 {E[0]}：持有的話，第 5 條要在反應日前一天收盤出場")
         tag = '買進' if r['enter'] else '全部賣出' if r['exit'] else ('加碼' if r['add'] else '減碼') if r['adj'] else None
-        if not tag: continue
+        if ca is not None:
+            if any(t == x['t'][-1] for t, _ in fx):
+                manual.append(f"{x['sym']}（K棒日 {day}，疑似 {'1 拆 %d' % round(1 / ca) if ca < 1 else '%d 併 1' % round(ca)} 未調整、已自動還原；比例可能不準或真的腰斬{'；還原後系統會說「' + tag + '」' if tag else ''}）"); continue
+            manual.append(f"{x['sym']}（K棒日 {day}，單日{'跌' if ca < 1 else '漲'} {abs(ca - 1) * 100:.0f}%，比例對不上一般拆股{'；照原始資料系統會說「' + tag + '」' if tag else ''}）"); continue
         unit = '個交易日' if kind == 'us' else '天'
+        note = ''.join(f"\n    ⚠ {day_of(t)} 疑似 {'1 拆 %d' % round(1 / k) if k < 1 else '%d 併 1' % round(k)} 未調整，已自動還原計算，請到 TradingView 確認" for t, k in fx if (day - day_of(t)).days <= 90)
+        note += ''.join(f"\n    ⚠ {day_of(t)} 單日{'跌' if q < 1 else '漲'} {abs(q - 1) * 100:.0f}%（比例對不上拆股），SMA50 含這根，先查新聞確認" for t, q in ca_old)
+        if r['inT'] and not r['exit']:  # 持有中（含今天剛買進）；ATR14＝最近 14 根真實波幅簡單平均，同 plan()
+            atr = sum(z['tr'] for z in rs[-14:]) / 14
+            if atr > 0 and (r['c'] - r['ma']) / atr < 1: near.append((round((r['c'] - r['ma']) / atr, 2), x['sym'], exit_px(x['c'])))
+        if not tag:
+            if note: quiet.append(f"{x['sym']}：" + note.replace('\n    ⚠ ', ' ⚠ ').strip())
+            continue
         line = f"{tag} {x['sym']}（K棒日 {day}{'，舊資料' if x.get('stale') else ''}{('，落後 %d %s' % (lag, unit)) if lag else ''}）"
+        line += note  # 拆股自動還原、50 根內有對不上比例的大跳動：先提醒
         if tag in ('買進', '加碼'):
             e = earn.get(x['sym']) if earn else None
             if E and E[1] <= EARN_PRE and e.get('confirmed'):
@@ -140,10 +194,37 @@ def check(url, label, kind, earn=None):
         print(f"  ⚠ 舊訊號：最新應有 {want} 的 K，{len(late)} 檔最後一根比它舊（最新到 {newest}）。以下訊號可能和前一天重複，今天的 K 還沒進來，先別照著下單")
     for s in hits: print('  ' + s)
     for s in earn_exit: print('  📅 ' + s)
+    if near: print(f"  🎯 持有中、離 50 日線不到 1 個 ATR（{'、'.join(f'{k} {v:.2f}（下一根收盤 ≤ {p:.6g} 就出）' for v, k, p in sorted(near))}）：歷史上約一半在 5 個交易日內收盤跌破 50 日線出場（天天 12-25 ㉚，{'美股約 55%' if kind == 'us' else '加密約 48～59%'}）。只提醒、不是新規則，照停損與收盤破線出場；出場價可先設價格提醒")
+    for s in quiet: print('  （沒有訊號）' + s)
+    if manual: print(f"  ⚠ 疑似拆股／配股、人工確認（今天不出訊號；先查公司公告和新聞，真的暴跌就照硬停損出場）：{'、'.join(manual)}")
     if skipped: print(f"  K 線停更（落後超過 {US_MAXLAG if kind == 'us' else CRYPTO_MAXLAG} {'個交易日' if kind == 'us' else '天'}）、不出訊號：{'、'.join(skipped)}")
 
 base = 'https://raw.githubusercontent.com/Zac9319/invest-radar/'
+
+# 資料日一行（皮皮 12-26 第 8 輪草稿；三叔 12-27 依使用者授權選 08:10 資料落後方案 (c) 後併入）：08:10 通知第一行先寫兩個市場最後一根 K 是哪天、落後幾天，
+# 使用者在手機上一眼就知道今天的訊號是不是用舊資料算的。「應該要有哪天」和 check() 同一套：加密＝昨天（UTC），美股＝us_want()（美東 22:00 後要當天）。
+# 最後一根取全部檔裡最新的那天（同 check() 的 newest；個別停更的檔照舊在各市場段落列出）。只多讀一次兩個 json，不改任何訊號
+def data_day_line(now_utc=None):
+    now_utc = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo; ny = now_utc.astimezone(ZoneInfo('America/New_York'))
+    except Exception:
+        ny = now_utc - datetime.timedelta(hours=5)
+    parts, behind = [], False
+    for url, name, kind in ((base + 'data-crypto/crypto50.json', '加密', 'crypto'), (base + 'data/us50.json', '美股', 'us')):
+        try:
+            d = json.load(urllib.request.urlopen(url, timeout=30))
+            last = max(datetime.date(1970, 1, 1) + datetime.timedelta(days=int(x['t'][-1])) for x in d.get('list', []) if x.get('t'))
+        except Exception as e:
+            parts.append(f"{name}讀不到（{str(e)[:40]}）"); behind = True; continue
+        want = us_want(ny) if kind == 'us' else now_utc.date() - datetime.timedelta(days=1)
+        lag = (trade_days_between(last, want) if kind == 'us' else (want - last).days) if last < want else 0
+        behind = behind or lag > 0
+        parts.append(f"{name}最後 K {last.month}/{last.day}（{'✓ 最新' if not lag else '落後 %d %s' % (lag, '個交易日' if kind == 'us' else '天')}）")
+    return '📅 資料日：' + ' · '.join(parts) + ('。落後的市場，下面的訊號可能是用舊 K 算的，先別照著下單' if behind else '')
+
 if __name__ == '__main__':  # 被 import（例如 tools/signals_log.py）時不自動抓資料
+    print(data_day_line())
     earn, eupd = load_earnings()
     check(base + 'data-crypto/crypto50.json', '加密前50', 'crypto')
     check(base + 'data/us50.json', '美股前50', 'us', earn)
