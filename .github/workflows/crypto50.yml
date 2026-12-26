@@ -3,6 +3,9 @@ on:
   schedule:
     - cron: '5 0 * * *'    # 台北 08:05，日線收盤後
     - cron: '35 2 * * *'   # GitHub 排程常延遲，補跑一次
+    # 12-23 實例：上面兩個排程到台北 11:44 都還沒跑（us50 的排程也晚了 4 小時），再補兩個避開整點的時段；當天已更新過就直接結束
+    - cron: '41 3 * * *'   # 台北 11:41
+    - cron: '19 6 * * *'   # 台北 14:19
   workflow_dispatch:
   push:
     paths: ['.github/workflows/crypto50.yml']
@@ -41,6 +44,10 @@ jobs:
               old = {x['sym']: x for x in o.get('list', [])}
           except Exception as e:
               print('no previous data:', e)
+          today0 = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date(1970, 1, 1)).days
+          done = sum(1 for x in old.values() if x.get('t') and x['t'][-1] == today0 - 1 and not x.get('stale'))
+          if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and done >= 35:  # 補跑排程：線上那份已有昨天的 K（≥35 檔）就不重抓
+              print('already fresh (%d symbols have yesterday), skip' % done); open('out/skip', 'w').write('1'); raise SystemExit(0)
           src = 'coingecko'
           try:
               m = get('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=7d,30d')
@@ -74,6 +81,15 @@ jobs:
           def binance(sym):
               r = get('https://data-api.binance.vision/api/v3/klines?symbol=%sUSDT&interval=1d&limit=1000' % sym, 1)
               if len(r) > 80: return [[int(x[0]) // 86400000, float(x[1]), float(x[2]), float(x[3]), float(x[4])] for x in r]
+          def okx(sym):
+              r = get('https://www.okx.com/api/v5/market/candles?instId=%s-USDT&bar=1Dutc&limit=300' % sym, 1)
+              d = r.get('data') or []
+              if len(d) > 80: return [[int(x[0]) // 86400000, float(x[1]), float(x[2]), float(x[3]), float(x[4])] for x in d]
+          def kraken(sym):  # Kraken 仍有 XMR 等幣安已下架的幣；BTC 在 Kraken 叫 XBT
+              r = get('https://api.kraken.com/0/public/OHLC?pair=%sUSD&interval=1440' % ('XBT' if sym == 'BTC' else sym), 1)
+              res = r.get('result') or {}
+              d = next((v for k, v in res.items() if k != 'last' and isinstance(v, list)), [])
+              if len(d) > 80: return [[int(x[0]) // 86400, float(x[1]), float(x[2]), float(x[3]), float(x[4])] for x in d]
           def hyper(sym):
               now = int(time.time() * 1000)
               r = get('https://api.hyperliquid.xyz/info', 1, {'type': 'candleSnapshot', 'req': {'coin': sym, 'interval': '1d', 'startTime': now - 1000 * 86400000, 'endTime': now}})
@@ -84,13 +100,18 @@ jobs:
               if len(d) > 80: return [[int(x['time']) // 86400, x['open'], x['high'], x['low'], x['close']] for x in d]
           rd = lambda v: float('%.6g' % v)
           out, fails, ksrc = [], [], {}
+          MAXLAG = 2  # 最後一根已收盤 K 最多落後 2 天（應有昨天的 K）；超過就當這個來源已停止更新（例如幣安 XMR 停在 2024-02-20），改試下一個
+          staleSkip = {}
           for i, x in enumerate(top):
               s = x['sym']; bars = None; used = None
-              for name, fn in (('bybit', bybit), ('binance', binance), ('hyperliquid', hyper), ('cryptocompare', cryptocompare)):
+              for name, fn in (('bybit', bybit), ('binance', binance), ('okx', okx), ('kraken', kraken), ('hyperliquid', hyper), ('cryptocompare', cryptocompare)):
                   try:
                       b = fn(s)
                       if b:
                           b = closed(b)
+                          if len(b) >= 60 and today - 1 - b[-1][0] > MAXLAG:
+                              staleSkip.setdefault(s, []).append('%s:%s' % (name, datetime.date(1970, 1, 1) + datetime.timedelta(days=b[-1][0])))
+                              continue
                           if len(b) >= 60: bars, used = b, name; break
                   except Exception: pass
               if bars:
@@ -99,18 +120,19 @@ jobs:
                               't': [b[0] for b in bars], 'o': [rd(b[1]) for b in bars], 'h': [rd(b[2]) for b in bars], 'l': [rd(b[3]) for b in bars], 'c': [rd(b[4]) for b in bars]})
               else:
                   print('fail', s); fails.append(s)
-                  if s in old:
+                  if s in old and today - 1 - old[s].get('lastBar', 0) <= 7:  # 舊資料超過一週就不留，避免用舊 K 出訊號
                       o = dict(old[s]); o['rank'] = i + 1; o['stale'] = True; out.append(o)
               time.sleep(0.3)
           fresh = len(out) - sum(1 for x in out if x.get('stale'))
           if fresh < 30:
               raise SystemExit('too few fresh symbols (%d), keep previous file' % fresh)
-          json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'src': src, 'ksrc': ksrc, 'fails': fails, 'list': out}, open('out/crypto50.json', 'w'), separators=(',', ':'))
-          print('symbols', len(out), 'fresh', fresh, 'fails', fails, 'src', src, 'ksrc', ksrc)
+          json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'src': src, 'ksrc': ksrc, 'fails': fails, 'staleSkip': staleSkip, 'list': out}, open('out/crypto50.json', 'w'), separators=(',', ':'))
+          print('symbols', len(out), 'fresh', fresh, 'fails', fails, 'src', src, 'ksrc', ksrc, 'staleSkip', staleSkip)
           PY
       - name: 推到 data-crypto 分支（只保留最新一份，不碰 data 分支）
         run: |
           cd out
+          if [ -f skip ]; then echo "今天已更新過，不推送"; exit 0; fi
           git init -q
           git checkout -q -b data-crypto
           git config user.name "github-actions[bot]"
