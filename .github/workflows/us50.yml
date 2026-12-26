@@ -1,7 +1,10 @@
 name: 更新美股前50日線
 on:
   schedule:
-    - cron: '40 22 * * 1-5'
+    # 美股收盤（美東 16:00＝冬令 21:00 UTC）後抓；GitHub 排程常延遲數小時（12-23 的 22:40 排程 02:53 才跑），所以補兩次，避開整點
+    - cron: '17 21 * * 1-5'
+    - cron: '47 23 * * 1-5'
+    - cron: '23 2 * * 2-6'
   workflow_dispatch:
   push:
     paths: ['.github/workflows/us50.yml']
@@ -56,25 +59,51 @@ jobs:
               src = 'fallback'
               top = [{'sym': s, 'name': s, 'cap': None} for s in FALLBACK[:50]]
           now = datetime.datetime.now(datetime.timezone.utc)
+          # 應該要有哪一天的收盤（美東）：交易日 16:30 以後要有當天，否則要有前一個交易日。休市日來源同 App 的 NYSE_DAYS
+          NYSE_CLOSED = {'2026-12-25', '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'}
+          D0 = datetime.date(1970, 1, 1)
+          def is_td(d): return d.weekday() < 5 and d.isoformat() not in NYSE_CLOSED
+          def want_day(now):
+              # 美東時差：3 月第 2 個週日～11 月第 1 個週日為 -4，其餘 -5
+              y = now.year
+              dst0 = datetime.datetime(y, 3, 8 + (6 - datetime.date(y, 3, 8).weekday()) % 7, 7, tzinfo=datetime.timezone.utc)
+              dst1 = datetime.datetime(y, 11, 1 + (6 - datetime.date(y, 11, 1).weekday()) % 7, 6, tzinfo=datetime.timezone.utc)
+              et = now + datetime.timedelta(hours=-4 if dst0 <= now < dst1 else -5)
+              d = et.date()
+              if is_td(d) and et.hour * 60 + et.minute >= 16 * 60 + 30: return d
+              d -= datetime.timedelta(days=1)
+              while not is_td(d): d -= datetime.timedelta(days=1)
+              return d
+          WANT = (want_day(now) - D0).days
+          def yahoo_bars(s, rng):
+              j = get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=1d&includePrePost=false' % (urllib.parse.quote(s), rng))
+              r = j['chart']['result'][0]; q = r['indicators']['quote'][0]; meta = r.get('meta', {})
+              off = meta.get('gmtoffset', -18000); bars = []
+              for k, t in enumerate(r.get('timestamp') or []):
+                  o, h, l, c = q['open'][k], q['high'][k], q['low'][k], q['close'][k]
+                  if None in (o, h, l, c): continue
+                  day = datetime.datetime.fromtimestamp(t + off, datetime.timezone.utc).date()
+                  bars.append([(day - D0).days, o, h, l, c])
+              reg = (meta.get('currentTradingPeriod') or {}).get('regular') or {}
+              if reg and reg.get('start', 0) <= now.timestamp() < reg.get('end', 0) and bars:
+                  bars.pop()  # 盤中：最後一根還沒收盤
+              return bars
           rd = lambda v: round(v, 4 if abs(v) < 10 else 2)
           out, fails = [], []
           for i, x in enumerate(top):
               s = x['sym']
               try:
-                  j = get('https://query1.finance.yahoo.com/v8/finance/chart/%s?range=2y&interval=1d&includePrePost=false' % urllib.parse.quote(s))
-                  r = j['chart']['result'][0]; q = r['indicators']['quote'][0]; meta = r.get('meta', {})
-                  off = meta.get('gmtoffset', -18000); bars = []
-                  for k, t in enumerate(r.get('timestamp') or []):
-                      o, h, l, c = q['open'][k], q['high'][k], q['low'][k], q['close'][k]
-                      if None in (o, h, l, c): continue
-                      day = datetime.datetime.fromtimestamp(t + off, datetime.timezone.utc).date()
-                      bars.append([(day - datetime.date(1970, 1, 1)).days, o, h, l, c])
-                  reg = (meta.get('currentTradingPeriod') or {}).get('regular') or {}
-                  if reg and reg.get('start', 0) <= now.timestamp() < reg.get('end', 0) and bars:
-                      bars.pop()  # 盤中：最後一根還沒收盤
+                  bars = yahoo_bars(s, '2y')
+                  if bars and bars[-1][0] < WANT:
+                      # 12-23 實例：02:53 UTC 抓的 2 年日線 50 檔都缺 12-22。最新一根缺（OHLC 有 null 被略過）時，改用 5 天日線補上
+                      try:
+                          last = bars[-1][0]
+                          bars += [b for b in yahoo_bars(s, '5d') if b[0] > last]
+                      except Exception as e:
+                          print('5d fallback fail', s, e)
                   bars = bars[-420:]
                   if len(bars) < 60: raise ValueError('only %d bars' % len(bars))
-                  out.append({'sym': s, 'name': x['name'], 'cap': x['cap'], 'rank': i + 1,
+                  out.append({'sym': s, 'name': x['name'], 'cap': x['cap'], 'rank': i + 1, 'lastBar': bars[-1][0],
                               't': [b[0] for b in bars], 'o': [rd(b[1]) for b in bars], 'h': [rd(b[2]) for b in bars], 'l': [rd(b[3]) for b in bars], 'c': [rd(b[4]) for b in bars]})
               except Exception as e:
                   print('fail', s, e); fails.append(s)
@@ -83,8 +112,14 @@ jobs:
               time.sleep(0.5)
           if len(out) < 30:
               raise SystemExit('too few symbols (%d), keep previous file' % len(out))
-          json.dump({'updated': now.isoformat(), 'src': src, 'fails': fails, 'list': out}, open('out/us50.json', 'w'), separators=(',', ':'))
-          print('symbols', len(out), 'fails', fails, 'src', src)
+          for o in out: o.setdefault('lastBar', o['t'][-1])
+          behind = sorted(o['sym'] for o in out if o['lastBar'] < WANT)
+          newest = max(o['lastBar'] for o in out)
+          oldest = max((x['t'][-1] for x in old.values()), default=0)
+          if newest < oldest:  # 新抓的比線上那份還舊（例如 Yahoo 回傳舊快取）就不覆蓋
+              raise SystemExit('new data (%s) older than published (%s), keep previous file' % (D0 + datetime.timedelta(days=newest), D0 + datetime.timedelta(days=oldest)))
+          json.dump({'updated': now.isoformat(), 'src': src, 'want': WANT, 'behind': behind, 'fails': fails, 'list': out}, open('out/us50.json', 'w'), separators=(',', ':'))
+          print('symbols', len(out), 'fails', fails, 'src', src, 'want', D0 + datetime.timedelta(days=WANT), 'behind', len(behind), behind[:10])
           PY
       - name: 推到 data 分支（只保留最新一份，不累積歷史）
         run: |
