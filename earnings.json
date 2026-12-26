@@ -1,0 +1,19 @@
+{
+  "updated": "2026-12-24",
+  "note": "美股下次財報日。confirmed=true 只放公司官方公告（或官方新聞稿全文轉載）的日期，交易規則第 5 條守門只看這些；confirmed=false 是預估日，App 只顯示灰字提醒。time：bmo＝盤前、amc＝盤後。",
+  "list": [
+    {"sym": "JPM", "date": "2027-01-14", "time": "bmo", "confirmed": true, "src": "https://www.jpmorganchase.com/ir/news/2026/jpmc-to-host-fourth-quarter-and-full-year-2026-earnings-call", "checked": "2026-12-23"},
+    {"sym": "MS", "date": "2027-01-14", "time": "bmo", "confirmed": true, "src": "https://www.morganstanley.com/press-releases/morgan-stanley-schedules-4q-and-fy-2026-investor-call", "checked": "2026-12-23"},
+    {"sym": "WFC", "date": "2027-01-14", "time": "bmo", "confirmed": true, "src": "https://newsroom.wf.com/news-releases/news-details/2026/Wells-Fargo-Updates-2026-Earnings-Release-Date-Information/default.aspx", "checked": "2026-12-23"},
+    {"sym": "BAC", "date": "2027-01-15", "time": "bmo", "confirmed": true, "src": "https://investingnews.com/bank-of-america-announces-fourth-quarter-2026-and-quarterly-2027-financial-reporting-dates/", "checked": "2026-12-23", "memo": "BofA 官方新聞稿全文轉載；官方新聞室頁需 JavaScript 讀不到"},
+    {"sym": "UNH", "date": "2027-01-15", "time": "bmo", "confirmed": true, "src": "https://www.businesswire.com/news/home/20261221066898/en/UnitedHealth-Group-Announces-Earnings-Release-Date", "checked": "2026-12-23", "memo": "官方 12-21 新聞稿（Business Wire）：盤前發布、美東 8:00 電話會議"},
+    {"sym": "GS", "date": "2027-01-19", "time": "bmo", "confirmed": true, "src": "https://www.goldmansachs.com/pressroom/press-releases/2025/updated-conference-call-number-for-4q25-and-2026-earnings-results", "checked": "2026-12-23", "memo": "2025-12-18 預告全年日期，若變動公司會另發新聞稿"},
+    {"sym": "GE", "date": "2027-01-21", "time": "bmo", "confirmed": true, "src": "https://www.geaerospace.com/investor-relations/events-reports/ge-aerospace-4th-quarter-2026-earnings-webcast", "checked": "2026-12-24", "memo": "官方活動頁：美東 7:30 網路直播（開盤前）；Bullstory 寫 01-20 盤後，不採用"},
+    {"sym": "NFLX", "date": "2027-01-21", "time": "amc", "confirmed": true, "src": "https://s22.q4cdn.com/959853165/files/doc_news/Netflix-to-Announce-Fourth-Quarter-2026-Financial-Results-2026.pdf", "checked": "2026-12-23"},
+    {"sym": "PG", "date": "2027-01-22", "time": "bmo", "confirmed": true, "src": "https://us.pg.com/newsroom/news-releases/PG-to-Webcast-Discussion-of-Second-Quarter-FY-2627-Earnings-Results-on-January-22/", "checked": "2026-12-23", "memo": "官方 12-18 公告：01-22 美東 8:30 網路直播（開盤前）"},
+    {"sym": "JNJ", "date": "2027-01-26", "time": "bmo", "confirmed": true, "src": "https://www.jnj.com/media-center/press-releases/johnson-johnson-to-host-investor-conference-call-on-fourth-quarter-results-2027", "checked": "2026-12-23", "memo": "官方 12-16 新聞稿：新聞稿約美東 6:45、電話會議 8:30（開盤前）"},
+    {"sym": "TMUS", "date": "2027-01-28", "time": "amc", "confirmed": true, "src": "https://finviz.com/news/432458/t-mobile-to-host-q4-and-full-year-2026-earnings-call-on-january-28-2027", "checked": "2026-12-23", "memo": "Business Wire 官方新聞稿轉載"},
+    {"sym": "AXP", "date": "2027-01-29", "time": "bmo", "confirmed": true, "src": "https://finviz.com/news/435025/american-express-plans-live-audio-webcast-of-fourth-quarter-and-full-year-2026-earnings-conference-call", "checked": "2026-12-23", "memo": "Business Wire 官方新聞稿轉載（12-17）：約美東 7:00 發布、8:30 電話會議"},
+    {"sym": "MCD", "date": "2027-02-10", "time": "bmo", "confirmed": false, "src": "https://nextearningsdate.com/mcd.html", "checked": "2026-12-23", "memo": "預估日，公司尚未公告"}
+  ]
+}
