@@ -1,0 +1,152 @@
+name: 加密前50 4H K線（研究用）
+# 待審候選 r2（皮皮 2026-12-26 第 7 輪 ⑯）：給天天 SMC 用 4H 重跑（(57) 事前登記）。App 不讀這份檔。
+# 標的跟 data-crypto 分支的 crypto50.json 同一份清單；只推到獨立分支 data-crypto4h，不碰 data、data-crypto、index.html。
+# r2 比 r1 多：Binance 拒絕或中途斷線時，先保留已抓到的段、不夠再換 OKX（分段 100 根）、最後 Hyperliquid；
+#   每檔記「相鄰高點同價比例 eqh」，太高的列進 eqhWarn（天天 (57)：同價高點會讓 SMC 擺盪點不成立）。
+# 每天跑 2 次（台北 08:25、20:25；GitHub 排程常晚 3～7 小時，晚跑也只是多收幾根已收盤 K）；
+#   檔案約 5.5 MB（假資料實測 38 檔 × 3,000 根 × 6 欄 = 5.44 MB），分支只留最新一份（force push），不會越長越大。
+on:
+  schedule:
+    - cron: '25 0 * * *'
+    - cron: '25 12 * * *'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/crypto4h.yml']
+permissions:
+  contents: write
+concurrency: crypto4h
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 抓取加密前 50 已收盤 4H K 線
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import json, urllib.request, time, datetime, os
+          UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'application/json'}
+          def get(url, tries=3, body=None):
+              err = None
+              for i in range(tries):
+                  try:
+                      h = dict(UA)
+                      if body is not None: h['Content-Type'] = 'application/json'
+                      req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=h)
+                      return json.load(urllib.request.urlopen(req, timeout=30))
+                  except Exception as e:
+                      err = e; time.sleep(2 + 3 * i)
+              raise err
+          STEP = 4 * 3600          # 4H，秒
+          MAXBARS = 3000           # 約 500 天（天天 (57)：加密 8 個變體每半 ≥30 筆最多要約 466 天）
+          MINBARS = 300            # 少於這個就當這個來源失敗
+          EQH_WARN = 0.10          # 相鄰兩根高點完全相同的比例超過 10% 就提醒
+          FALLBACK = ['BTC','ETH','XRP','BNB','SOL','TRX','DOGE','ADA','HYPE','LINK','BCH','XLM','SUI','AVAX','LTC','HBAR','SHIB','TON','DOT','XMR','UNI','CRO','MNT','AAVE','NEAR','PEPE','APT','ICP','ETC','ONDO','TAO','ENA','POL','ALGO','ATOM','KAS','ARB','FIL','RENDER','VET']
+          # 1) 標的：沿用 crypto50.json 的清單與排名，App 與研究用同一批幣
+          src = 'crypto50'
+          try:
+              c50 = get('https://raw.githubusercontent.com/%s/data-crypto/crypto50.json' % os.environ['REPO'], 2)
+              top = [{'sym': x['sym'], 'name': x.get('name', x['sym']), 'rank': x.get('rank', i + 1)} for i, x in enumerate(c50['list'])]
+              if len(top) < 30: raise ValueError('too few')
+          except Exception as e:
+              print('crypto50.json 讀不到，用備用清單：', e)
+              src = 'fallback'
+              top = [{'sym': s, 'name': s, 'rank': i + 1} for i, s in enumerate(FALLBACK)]
+          now = int(time.time())
+          def closed(bars):  # bars: [開盤秒, o, h, l, c, v美金]；只留「開盤+4H ≤ 現在」的已收盤 K，去重排序
+              bars = sorted({b[0]: b for b in bars if b[0] % STEP == 0 and b[0] + STEP <= now}.values())
+              return bars[-MAXBARS:]
+          note = {}                # 每檔抓取過程的備註（中途斷線、換來源）
+          def binance(sym):  # data-api.binance.vision：GitHub Actions 抓得到（crypto50 有 38 檔走這條）
+              out, end = [], None
+              for k in range(4):
+                  url = 'https://data-api.binance.vision/api/v3/klines?symbol=%sUSDT&interval=4h&limit=1000' % sym
+                  if end is not None: url += '&endTime=%d' % end
+                  try:
+                      r = get(url, 2)
+                  except Exception as e:
+                      if out:            # 已經抓到前幾段：保留，交給後面判斷夠不夠
+                          note[sym] = 'binance 第 %d 段失敗（%s），保留前 %d 根' % (k + 1, type(e).__name__, len(out)); break
+                      raise
+                  if not r: break
+                  out = [[int(x[0]) // 1000, float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])] for x in r] + out
+                  if len(r) < 1000 or len(out) >= MAXBARS + 2: break
+                  end = int(r[0][0]) - 1
+              return out
+          def okx(sym):  # OKX history-candles：每次最多 100 根、由新到舊，用 after（毫秒）往回翻
+              out, after = [], None
+              for k in range(MAXBARS // 100 + 2):
+                  url = 'https://www.okx.com/api/v5/market/history-candles?instId=%s-USDT&bar=4H&limit=100' % sym
+                  if after is not None: url += '&after=%d' % after
+                  try:
+                      r = get(url, 2)
+                  except Exception as e:
+                      if out: note[sym] = (note.get(sym, '') + '；okx 第 %d 段失敗，保留 %d 根' % (k + 1, len(out))).lstrip('；'); break
+                      raise
+                  rows = r.get('data') or [] if isinstance(r, dict) and r.get('code') == '0' else []
+                  if not rows: break
+                  # [ts, o, h, l, c, vol(幣), volCcy, volCcyQuote(USDT), confirm]；confirm=0 是未收盤，closed() 會去掉
+                  out += [[int(x[0]) // 1000, float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])] for x in rows]
+                  if len(rows) < 100 or len(out) >= MAXBARS + 2: break
+                  after = int(rows[-1][0])
+                  time.sleep(0.12)         # 公開介面限速 20 次／2 秒
+              return out
+          def hyper(sym):  # Hyperliquid 一次最多 5000 根；量用幣數×收盤近似美金
+              ms = now * 1000
+              r = get('https://api.hyperliquid.xyz/info', 2, {'type': 'candleSnapshot', 'req': {'coin': sym, 'interval': '4h', 'startTime': ms - (MAXBARS + 10) * STEP * 1000, 'endTime': ms}})
+              if isinstance(r, list):
+                  return [[int(x['t']) // 1000, float(x['o']), float(x['h']), float(x['l']), float(x['c']), float(x['v']) * float(x['c'])] for x in r]
+              return []
+          rd = lambda v: float('%.6g' % v)
+          out, fails, ksrc, gaps, eqhw = [], [], {}, {}, {}
+          for x in top:
+              s = x['sym']; bars = used = None; best = (None, None)
+              for name, fn in (('binance', binance), ('okx', okx), ('hyperliquid', hyper)):
+                  try:
+                      b = closed(fn(s) or [])
+                  except Exception as e:
+                      print(s, name, 'error', e); continue
+                  if len(b) > len(best[0] or []): best = (b, name)
+                  if len(b) >= MAXBARS * 0.9: break          # 夠長就不用再換來源
+              b, name = best
+              if b and len(b) >= MINBARS:
+                  bars, used = b, name
+                  if len(b) < MAXBARS * 0.9: note[s] = (note.get(s, '') + '；只有 %d 根（%s）' % (len(b), name)).lstrip('；')
+                  if s in note and name != 'binance': note[s] += '；最後用 %s %d 根' % (name, len(b))
+              if not bars:
+                  print('fail', s); fails.append(s); continue
+              g = sum(1 for i in range(1, len(bars)) if bars[i][0] - bars[i-1][0] != STEP)
+              if g: gaps[s] = g
+              H = [rd(b[2]) for b in bars]
+              eqh = round(sum(1 for i in range(1, len(H)) if H[i] == H[i-1]) / max(1, len(H) - 1), 4)
+              if eqh > EQH_WARN: eqhw[s] = eqh
+              ksrc[used] = ksrc.get(used, 0) + 1
+              out.append({'sym': s, 'name': x['name'], 'rank': x['rank'], 'ksrc': used, 'eqh': eqh,
+                          'lastBar': round(bars[-1][0] / 86400, 4),
+                          # t 和 crypto50.json 同單位：1970-01-01 起算的天數（UTC），4H 是小數 .0/.1667/.3333/.5/.6667/.8333
+                          't': [round(b[0] / 86400, 4) for b in bars],
+                          'o': [rd(b[1]) for b in bars], 'h': H, 'l': [rd(b[3]) for b in bars],
+                          'c': [rd(b[4]) for b in bars], 'v': [rd(b[5]) for b in bars]})
+              time.sleep(0.3)
+          if len(out) < 30:
+              raise SystemExit('too few symbols (%d), keep previous file' % len(out))
+          json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'interval': '4h', 'tunit': 'days_since_1970_utc_bar_open',
+                     'vunit': 'usd', 'src': src, 'ksrc': ksrc, 'fails': fails, 'gaps': gaps, 'eqhWarn': eqhw, 'note': note, 'list': out},
+                    open('out/crypto4h.json', 'w'), separators=(',', ':'))
+          print('symbols', len(out), 'fails', fails, 'ksrc', ksrc, 'gaps', gaps, 'src', src)
+          print('eqhWarn（相鄰高點同價 >%d%%）' % (EQH_WARN * 100), eqhw)
+          print('note', note)
+          print('size MB', round(os.path.getsize('out/crypto4h.json') / 1e6, 2))
+          PY
+      - name: 推到 data-crypto4h 分支（獨立分支、只留最新一份，不碰 data／data-crypto）
+        run: |
+          cd out
+          git init -q
+          git checkout -q -b data-crypto4h
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crypto4h.json
+          git commit -qm "加密前50 4H K線"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-crypto4h
