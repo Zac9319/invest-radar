@@ -1,0 +1,55 @@
+name: 訊號紀錄（signals.json）
+# 空檔任務池「訊號成績單資料」：每天把 50 日均線訊號（同 08:10 通知、tools/ma50_signals.py）存進 data-signals 分支的 signals.json，
+# （訊號判斷、停更、舊訊號、財報守門全部 import tools/ma50_signals.py，main 871153f 起）並回填之後 5／10／20 根 K 的漲跌、是否觸硬停損或跌破 SMA50 出場。只推 data-signals 分支，不碰 data、data-crypto。
+on:
+  schedule:
+    - cron: '50 3 * * *'   # 台北 11:50，crypto50（00:05／02:35 UTC）與 us50 都跑完之後
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/signals.yml', 'tools/signals_log.py', 'tools/ma50_signals.py']
+permissions:
+  contents: write
+concurrency: signals
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下載日 K 與舊紀錄
+        run: |
+          set -e
+          base=https://raw.githubusercontent.com/${{ github.repository }}
+          curl -fsSL --retry 3 "$base/data-crypto/crypto50.json?t=$(date +%s)" -o crypto50.json
+          curl -fsSL --retry 3 "$base/data/us50.json?t=$(date +%s)" -o us50.json
+          code=$(curl -sL --retry 3 -o old.json -w '%{http_code}' "$base/data-signals/signals.json?t=$(date +%s)")
+          if [ "$code" = "404" ]; then echo "第一次跑，從空白開始"; echo '-' > old.path;
+          elif [ "$code" = "200" ]; then echo old.json > old.path;
+          else echo "舊紀錄讀取失敗（HTTP $code），為了不洗掉歷史，這次停止"; exit 1; fi
+          # 財報日（交易規則第 5 條守門，同 tools/ma50_signals.py）：earnings.json 還沒上線就不標，不影響訊號紀錄
+          if curl -fsSL --retry 3 "$base/main/earnings.json?t=$(date +%s)" -o earnings.json; then echo earnings.json > earn.path; else echo "earnings.json 讀不到，財報守門這次不標"; echo '-' > earn.path; fi
+      - name: 產生 signals.json
+        run: |
+          set -e
+          mkdir -p out
+          python3 tools/signals_log.py crypto50.json us50.json "$(cat old.path)" out/signals.json "$(cat earn.path)"
+          python3 - <<'PY'
+          import json, os
+          new = json.load(open('out/signals.json'))['list']
+          if os.path.exists('old.json') and open('old.path').read().strip() != '-':
+              old = json.load(open('old.json'))['list']
+              lost = {s['id'] for s in old} - {s['id'] for s in new}
+              if lost: raise SystemExit('舊訊號不見了 %d 筆，停止不推：%s' % (len(lost), sorted(lost)[:5]))
+          print('ok', len(new))
+          PY
+      - name: 推到 data-signals 分支（只放 signals.json）
+        run: |
+          cd out
+          git init -q
+          git checkout -q -b data-signals
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add signals.json
+          git commit -qm "訊號紀錄"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-signals
