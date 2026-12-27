@@ -102,6 +102,13 @@ jobs:
           out, fails, ksrc = [], [], {}
           MAXLAG = 2  # 最後一根已收盤 K 最多落後 2 天（應有昨天的 K）；超過就當這個來源已停止更新（例如幣安 XMR 停在 2024-02-20），改試下一個
           staleSkip = {}
+          FROZEN = 20  # 最後 20 根開高低收全一樣＝價格凍結（例如 Kraken 的 M 從 2026-09-12 起每天都 1.18025，日期卻是新的），當成停更、改試下一個來源
+          def frozen(o, h, l, c):  # 回傳凍結開始那根的索引，沒凍結回 None
+              n = len(c)
+              if n < FROZEN: return None
+              v = c[-1]; i = n
+              while i > 0 and o[i-1] == h[i-1] == l[i-1] == c[i-1] == v: i -= 1
+              return i if n - i >= FROZEN else None
           for i, x in enumerate(top):
               s = x['sym']; bars = None; used = None
               for name, fn in (('bybit', bybit), ('binance', binance), ('okx', okx), ('kraken', kraken), ('hyperliquid', hyper), ('cryptocompare', cryptocompare)):
@@ -112,6 +119,10 @@ jobs:
                           if len(b) >= 60 and today - 1 - b[-1][0] > MAXLAG:
                               staleSkip.setdefault(s, []).append('%s:%s' % (name, datetime.date(1970, 1, 1) + datetime.timedelta(days=b[-1][0])))
                               continue
+                          fz = frozen(*[[v[k] for v in b] for k in (1, 2, 3, 4)]) if len(b) >= 60 else None
+                          if fz is not None:
+                              staleSkip.setdefault(s, []).append('%s:frozen-since-%s' % (name, datetime.date(1970, 1, 1) + datetime.timedelta(days=b[fz][0])))
+                              continue
                           if len(b) >= 60: bars, used = b, name; break
                   except Exception: pass
               if bars:
@@ -120,7 +131,7 @@ jobs:
                               't': [b[0] for b in bars], 'o': [rd(b[1]) for b in bars], 'h': [rd(b[2]) for b in bars], 'l': [rd(b[3]) for b in bars], 'c': [rd(b[4]) for b in bars]})
               else:
                   print('fail', s); fails.append(s)
-                  if s in old and today - 1 - old[s].get('lastBar', 0) <= 7:  # 舊資料超過一週就不留，避免用舊 K 出訊號
+                  if s in old and today - 1 - old[s].get('lastBar', 0) <= 7 and frozen(old[s]['o'], old[s]['h'], old[s]['l'], old[s]['c']) is None:  # 舊資料超過一週或價格凍結就不留，避免用舊 K 出訊號
                       o = dict(old[s]); o['rank'] = i + 1; o['stale'] = True; out.append(o)
               time.sleep(0.3)
           fresh = len(out) - sum(1 for x in out if x.get('stale'))
