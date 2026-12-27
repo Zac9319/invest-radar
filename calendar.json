@@ -6,5 +6,93 @@
 "impact": "Holiday",
 "forecast": "",
 "previous": ""
+},
+{
+"title": "Goods Trade Balance",
+"country": "USD",
+"date": "2026-12-28T08:30:00-05:00",
+"impact": "Low",
+"forecast": "-145.7B",
+"previous": "-149.5B"
+},
+{
+"title": "Prelim Wholesale Inventories m/m",
+"country": "USD",
+"date": "2026-12-28T08:30:00-05:00",
+"impact": "Low",
+"forecast": "0.5%",
+"previous": "0.9%"
+},
+{
+"title": "HPI m/m",
+"country": "USD",
+"date": "2026-12-29T09:00:00-05:00",
+"impact": "Low",
+"forecast": "0.1%",
+"previous": "0.0%"
+},
+{
+"title": "S&P/CS Composite-20 HPI y/y",
+"country": "USD",
+"date": "2026-12-29T09:00:00-05:00",
+"impact": "Low",
+"forecast": "2.4%",
+"previous": "2.6%"
+},
+{
+"title": "API Weekly Statistical Bulletin",
+"country": "USD",
+"date": "2026-12-29T16:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "Chicago PMI",
+"country": "USD",
+"date": "2026-12-30T09:45:00-05:00",
+"impact": "Low",
+"forecast": "56.1",
+"previous": "57.4"
+},
+{
+"title": "Crude Oil Inventories",
+"country": "USD",
+"date": "2026-12-30T10:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "0.8M"
+},
+{
+"title": "FOMC Meeting Minutes",
+"country": "USD",
+"date": "2026-12-30T14:00:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": ""
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-12-31T08:30:00-05:00",
+"impact": "Low",
+"forecast": "189K",
+"previous": "181K"
+},
+{
+"title": "Natural Gas Storage",
+"country": "USD",
+"date": "2026-12-31T10:30:00-05:00",
+"impact": "Low",
+"forecast": "",
+"previous": "-101B"
+},
+{
+"title": "Bank Holiday",
+"country": "USD",
+"date": "2027-01-01T08:00:00-05:00",
+"impact": "Holiday",
+"forecast": "",
+"previous": ""
 }
 ]
