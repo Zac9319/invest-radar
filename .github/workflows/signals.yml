@@ -3,7 +3,12 @@ name: 訊號紀錄（signals.json）
 # （訊號判斷、停更、舊訊號、財報守門全部 import tools/ma50_signals.py，main 871153f 起）並回填之後 5／10／20 根 K 的漲跌、是否觸硬停損或跌破 SMA50 出場。只推 data-signals 分支，不碰 data、data-crypto。
 on:
   schedule:
-    - cron: '50 3 * * *'   # 台北 11:50，crypto50（00:05／02:35 UTC）與 us50 都跑完之後
+    - cron: '50 3 * * *'   # 台北 11:50，保底；GitHub 排程常延遲 1～6 小時，所以主要靠下面 workflow_run
+  # r4（皮皮 12-27 第 5 輪）：日 K 一更新就跟著記。原本只靠 11:50 排程，crypto50 第一次真跑實測多在台北 13:40～13:54，
+  # 排程先跑就記到前一根、隔天又已更新時那一根永遠漏記（訊號紀錄只看最後一根）。同一根 K 的 id 相同，多跑不會重複記。
+  workflow_run:
+    workflows: ['更新加密前50日線', '更新美股前50日線']
+    types: [completed]
   workflow_dispatch:
   push:
     paths: ['.github/workflows/signals.yml', 'tools/signals_log.py', 'tools/ma50_signals.py']
@@ -12,23 +17,30 @@ permissions:
 concurrency: signals
 jobs:
   log:
+    # 資料 workflow 失敗（沒推新資料）就不必跑
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
       - name: 下載日 K 與舊紀錄
+        # r4：改用 git 直接讀資料分支。raw.githubusercontent.com 有約 5 分鐘快取（12-26 push 那次 earnings 就讀到舊檔），
+        # 資料一推完馬上跑時會讀到舊 K；git fetch 讀的是分支當下的 commit。財報日直接用 checkout 下來的 main/earnings.json。
         run: |
           set -e
-          base=https://raw.githubusercontent.com/${{ github.repository }}
-          curl -fsSL --retry 3 "$base/data-crypto/crypto50.json?t=$(date +%s)" -o crypto50.json
-          curl -fsSL --retry 3 "$base/data/us50.json?t=$(date +%s)" -o us50.json
-          code=$(curl -sL --retry 3 -o old.json -w '%{http_code}' "$base/data-signals/signals.json?t=$(date +%s)")
-          if [ "$code" = "404" ]; then echo "第一次跑，從空白開始"; echo '-' > old.path;
-          elif [ "$code" = "200" ]; then echo old.json > old.path;
-          else echo "舊紀錄讀取失敗（HTTP $code），為了不洗掉歷史，這次停止"; exit 1; fi
-          # 財報日（交易規則第 5 條守門，同 tools/ma50_signals.py）：earnings.json 還沒上線就不標，不影響訊號紀錄
-          if curl -fsSL --retry 3 "$base/main/earnings.json?t=$(date +%s)" -o earnings.json; then echo earnings.json > earn.path; else echo "earnings.json 讀不到，財報守門這次不標"; echo '-' > earn.path; fi
+          git fetch -q --depth 1 origin +refs/heads/data-crypto:refs/remotes/origin/data-crypto +refs/heads/data:refs/remotes/origin/data
+          git show origin/data-crypto:crypto50.json > crypto50.json
+          git show origin/data:us50.json > us50.json
+          set +e; git ls-remote --exit-code --heads origin data-signals > /dev/null; rc=$?; set -e
+          if [ "$rc" = "2" ]; then echo "第一次跑，從空白開始"; echo '-' > old.path;
+          elif [ "$rc" = "0" ]; then
+            git fetch -q --depth 1 origin +refs/heads/data-signals:refs/remotes/origin/data-signals
+            git show origin/data-signals:signals.json > old.json; echo old.json > old.path;
+          else echo "舊紀錄讀取失敗（git ls-remote 回 $rc），為了不洗掉歷史，這次停止"; exit 1; fi
+          # 財報日（交易規則第 5 條守門，同 tools/ma50_signals.py）：earnings.json 不在就不標，不影響訊號紀錄
+          if [ -s earnings.json ]; then echo earnings.json > earn.path; else echo "earnings.json 不在，財報守門這次不標"; echo '-' > earn.path; fi
+          python3 -c "import json;print('資料：crypto50', json.load(open('crypto50.json')).get('updated'), '／us50', json.load(open('us50.json')).get('updated'))"
       - name: 產生 signals.json
         run: |
           set -e
