@@ -86,5 +86,86 @@
 "impact": "Holiday",
 "forecast": "",
 "previous": ""
+},
+{
+"title": "JOLTS Job Openings",
+"country": "USD",
+"date": "2027-01-05T10:00:00-05:00",
+"impact": "Medium",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "Non-Farm Employment Change",
+"country": "USD",
+"date": "2027-01-08T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "CPI m/m",
+"country": "USD",
+"date": "2027-01-13T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "PPI m/m",
+"country": "USD",
+"date": "2027-01-14T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "Advance GDP q/q",
+"country": "USD",
+"date": "2027-01-28T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "Core PCE Price Index m/m",
+"country": "USD",
+"date": "2027-01-28T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "Employment Cost Index q/q",
+"country": "USD",
+"date": "2027-01-29T08:30:00-05:00",
+"impact": "Medium",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "Non-Farm Employment Change",
+"country": "USD",
+"date": "2027-02-05T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
+},
+{
+"title": "CPI m/m",
+"country": "USD",
+"date": "2027-02-11T08:30:00-05:00",
+"impact": "High",
+"forecast": "",
+"previous": "",
+"src": "official"
 }
 ]
