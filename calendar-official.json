@@ -1,0 +1,16 @@
+{
+  "note": "官方經濟數據日程備援（美東時間，含時區）。週曆來源的 nextweek 檔一直 404，calendar.yml 用這份補下週以後的大數據；來源同一天已有同類數據就不加。只收官方排程，每筆附來源。title 用週曆來源的英文名，App 才翻得成中文並判斷重要性。FOMC 與美股休市已寫在 App 裡，這裡不重複。",
+  "updated": "2026-12-27",
+  "by": "天天 (87) 1 月事件日曆，查詢日 2026-12-27",
+  "list": [
+    {"title": "JOLTS Job Openings", "date": "2027-01-05T10:00:00-05:00", "impact": "Medium", "src": "https://www.bls.gov/schedule/2027/01_sched_list.htm"},
+    {"title": "Non-Farm Employment Change", "date": "2027-01-08T08:30:00-05:00", "impact": "High", "src": "https://www.bls.gov/schedule/2027/01_sched_list.htm"},
+    {"title": "CPI m/m", "date": "2027-01-13T08:30:00-05:00", "impact": "High", "src": "https://www.bls.gov/schedule/2027/01_sched_list.htm"},
+    {"title": "PPI m/m", "date": "2027-01-14T08:30:00-05:00", "impact": "High", "src": "https://www.bls.gov/schedule/2027/01_sched_list.htm"},
+    {"title": "Advance GDP q/q", "date": "2027-01-28T08:30:00-05:00", "impact": "High", "src": "https://www.bea.gov/news/schedule/next-year"},
+    {"title": "Core PCE Price Index m/m", "date": "2027-01-28T08:30:00-05:00", "impact": "High", "src": "https://www.bea.gov/news/schedule/next-year"},
+    {"title": "Employment Cost Index q/q", "date": "2027-01-29T08:30:00-05:00", "impact": "Medium", "src": "https://www.bls.gov/schedule/2027/01_sched_list.htm"},
+    {"title": "Non-Farm Employment Change", "date": "2027-02-05T08:30:00-05:00", "impact": "High", "src": "https://www.bls.gov/schedule/2027/02_sched_list.htm"},
+    {"title": "CPI m/m", "date": "2027-02-11T08:30:00-05:00", "impact": "High", "src": "https://www.bls.gov/schedule/2027/02_sched_list.htm"}
+  ]
+}

@@ -4,7 +4,7 @@ on:
     - cron: '17 */3 * * *'
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/calendar.yml']
+    paths: ['.github/workflows/calendar.yml', 'calendar-official.json']
 permissions:
   contents: write
 concurrency: calendar
@@ -37,9 +37,35 @@ jobs:
           keep = {}
           for x in old + new:
               if not isinstance(x, dict) or x.get('country') != 'USD': continue
+              if x.get('src') == 'official': continue  # 舊的官方備援每次重排，從 calendar-official.json 刪掉就會消失
               t = parse(x.get('date', ''))
               if not t or t < now - datetime.timedelta(days=2): continue
               keep[(x.get('title'), x.get('date')[:10])] = {k: x.get(k, '') for k in ('title', 'country', 'date', 'impact', 'forecast', 'previous')}
+          # 官方日程備援（皮皮 12-27）：來源 nextweek 檔一直 404，週曆只看得到本週；
+          # 下週以後的非農、CPI、FOMC 等改用 calendar-official.json（BLS／BEA／Fed 官方排程），
+          # 來源同一天已有同類數據就不加（來源有預期值，優先）。
+          import re
+          fam = [r'non-?farm|payroll', r'\bcpi\b', r'\bppi\b', r'\bgdp\b', r'\bpce\b', r'jolts', r'employment cost|\beci\b',
+                 r'federal funds|fomc statement', r'retail sales', r'ism manufacturing', r'ism services']
+          def famof(title):
+              return next((i for i, f in enumerate(fam) if re.search(f, title or '', re.I)), None)
+          src_days = {(famof(x['title']), x['date'][:10]) for x in keep.values()}
+          off = []
+          if os.path.exists('calendar-official.json'):
+              try: off = json.load(open('calendar-official.json')).get('list', [])
+              except Exception as e: print('official failed', e)
+          n_off = 0
+          for x in off:
+              t = parse(x.get('date', ''))
+              if not t or t < now - datetime.timedelta(days=2) or not x.get('title'): continue
+              f = famof(x['title'])
+              if f is not None and (f, x['date'][:10]) in src_days: continue
+              k = (x['title'], x['date'][:10])
+              if k in keep: continue
+              keep[k] = {'title': x['title'], 'country': 'USD', 'date': x['date'], 'impact': x.get('impact', 'High'),
+                         'forecast': '', 'previous': '', 'src': 'official'}
+              n_off += 1
+          print('official', len(off), 'added', n_off)
           out = sorted(keep.values(), key=lambda x: parse(x['date']))
           if not new and not out:
               raise SystemExit('來源讀不到，也沒有舊資料')
