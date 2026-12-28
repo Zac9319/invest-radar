@@ -179,7 +179,10 @@ def check(url, label, kind, earn=None):
             continue
         line = f"{tag} {x['sym']}（K棒日 {day}{'，舊資料' if x.get('stale') else ''}{('，落後 %d %s' % (lag, unit)) if lag else ''}）"
         line += note  # 拆股自動還原、50 根內有對不上比例的大跳動：先提醒
-        if tag in ('買進', '加碼'):
+        # 三叔 12-29 依天天 (133)：「加碼／減碼」是原本 50 日均線＋波動度倉位策略的調倉（目標倉位＝40% ÷ 30 天年化波動），
+        # 不是金字塔加碼（12-25 結案不採用）。實戰帳戶照交易規則只在「買進」進場、每檔一筆 1% 風險，調倉不動作；
+        # 以前加碼行也附一整份 1% 試算，照做同一檔風險會變約 2%，所以只有「買進」附 plan()，調倉行改寫明「實戰不動作」
+        if tag == '買進':
             e = earn.get(x['sym']) if earn else None
             if E and E[1] <= EARN_PRE and e.get('confirmed'):
                 line += (f"\n    ⛔ 交易規則第 5 條擋下：財報 {e['date']}{'盤後' if e.get('time') == 'amc' else '盤前'}（官方確認），"
@@ -187,7 +190,12 @@ def check(url, label, kind, earn=None):
             else:
                 line += '\n    ' + plan(x, rs)
                 if E and E[1] <= EARN_PRE: line += f"\n    ⚠ 財報預估日 {e['date']}（未確認），距反應日 {E[1]} 個交易日：先查公司 IR，官方確認在 {EARN_PRE} 個交易日內就不進場"
-        else: line += f"\n    收盤 {r['c']:.6g}，SMA50 {r['ma']:.6g}，策略目標倉位 {r['tgt']*100:.0f}%"
+        else:
+            line += f"\n    收盤 {r['c']:.6g}，SMA50 {r['ma']:.6g}，策略目標倉位 {r['tgt']*100:.0f}%"
+            if tag == '加碼':
+                line += '\n    ↳ 這是波動度調倉，不是新買進：實戰帳戶不動作（交易規則只在「買進」進場、每檔一筆 1% 風險；照 1% 再買一次同一檔風險會變約 2%）'
+            elif tag == '減碼':
+                line += '\n    ↳ 這是波動度調倉：實戰帳戶不動作（交易規則只在觸硬停損或收盤跌破 SMA50 時出場）'
         hits.append(line)
     print(f"[{label}] 資料更新 {upd}，共 {len(d.get('list', []))} 檔，訊號 {len(hits)} 個（帳戶 {EQ:,.0f} 美金，每筆風險 1%）")
     if late:
