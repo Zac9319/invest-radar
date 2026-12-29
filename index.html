@@ -401,6 +401,17 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <div id="closedList"></div>
 </section>
 
+<section class="tab" id="tab-az">
+  <h2>幣種分析 <small>輸入代號，六個角色各自檢查，最後給「執行／縮小／放棄」</small></h2>
+  <div class="card">
+    <div class="flex" style="gap:8px"><input id="azQ" placeholder="輸入幣種，例如 BTC、SOL、PEPE" autocomplete="off" autocapitalize="characters" style="flex:1"><button class="btn" id="azGoBtn">分析</button></div>
+    <div class="tags" id="azChips" style="margin-top:8px"></div>
+  </div>
+  <div id="azOut" style="margin-top:10px"></div>
+  <h2>分析紀錄 <small>每次的判斷都留著，回頭檢查準不準、修正規則</small></h2>
+  <div class="card" id="azLog"></div>
+</section>
+
 </main>
 
 <nav><div class="in">
@@ -408,6 +419,7 @@ textarea{font:inherit;color:var(--text);background:var(--card2);border:1px solid
   <button data-tab="scan"><i>⌕</i>機會</button>
   <button data-tab="hold"><i>▤</i>部位<span class="dot" id="todoDot" style="display:none"></span></button>
   <button data-tab="review"><i>✎</i>復盤</button>
+  <button data-tab="az"><i>◎</i>分析</button>
 </div></nav>
 
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
@@ -3419,6 +3431,193 @@ async function loadAll(force) {
   checkAlerts();
 }
 
+/* ================= 分析分頁：六角色分析（2026-12-29，使用者參考 IG 貼文「6 個交易機器人分工」要求加的） =================
+   輸入幣種代號 → 機會掃描、新聞、市場情緒、圖表、風險、最終決策六關各自打分，最後給「執行／縮小／放棄」。
+   全部是規則運算，資料和 App 其他地方同一批來源（Bybit、Hyperliquid、CoinGecko、alternative.me、RSS 新聞），不是聊天機器人，也不是投資建議。 */
+const AZ = { busy: false, res: null, err: '' };
+const AZ_IV = { D: ['D', '1d', 864e2], H4: ['240', '4h', 4 * 3600], H1: ['60', '1h', 3600] };
+function azEma(a, n) { const k = 2 / (n + 1), o = []; let e = null; a.forEach((v, i) => { e = e == null ? v : v * k + e * (1 - k); o.push(i >= n - 1 ? e : null); }); return o; }
+function azRsiSeries(c, n = 14) { const o = new Array(c.length).fill(null); if (c.length <= n) return o; let g = 0, l = 0;
+  for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; d > 0 ? g += d : l -= d; } g /= n; l /= n; o[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  for (let i = n + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); }
+  return o; }
+function azCorr(a, b) { const n = Math.min(a.length, b.length); if (n < 10) return null; a = a.slice(-n); b = b.slice(-n);
+  const ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n; let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < n; i++) { sab += (a[i] - ma) * (b[i] - mb); saa += (a[i] - ma) ** 2; sbb += (b[i] - mb) ** 2; }
+  return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : null; }
+const azRets = bars => bars.slice(1).map((b, i) => Math.log(b.c / bars[i].c));
+async function azKlines(sym, tf) { // 只回傳已收盤的 K（最後一根還沒收就丟掉）
+  const [biv, hiv, sec] = AZ_IV[tf], now = Date.now() / 1000, lim = tf === 'D' ? 400 : 300;
+  const closed = bars => bars.filter(b => b.t + sec <= now);
+  for (const [cat, s, k] of [['spot', sym, 1], ['linear', sym, 1], ['linear', '1000' + sym, 1000]]) {
+    try { const r = await by(`kline?category=${cat}&symbol=${s}USDT&interval=${biv}&limit=${lim}`, tf === 'D' ? 10 * 60e3 : 3 * 60e3);
+      if (r.list && r.list.length >= 30) return { src: 'Bybit' + (cat === 'linear' ? ' 合約' : ''), bars: closed(r.list.map(x => ({ t: Math.floor(+x[0] / 1000), o: +x[1] / k, h: +x[2] / k, l: +x[3] / k, c: +x[4] / k, v: +x[5] })).reverse()) }; } catch (e) {}
+  }
+  try { const ms = Date.now(), r = await getJSON(HL, 3 * 60e3, false, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'candleSnapshot', req: { coin: sym, interval: hiv, startTime: ms - lim * sec * 1000, endTime: ms } }) });
+    if (Array.isArray(r) && r.length >= 30) return { src: 'Hyperliquid', bars: closed(r.map(x => ({ t: Math.floor(x.t / 1000), o: +x.o, h: +x.h, l: +x.l, c: +x.c, v: +x.v }))) }; } catch (e) {}
+  return null;
+}
+async function azResolve(q) { // 代號或名稱 → CoinGecko 幣種
+  const Q = q.trim(); if (!Q) return null; const U = Q.toUpperCase();
+  const m = (state.markets || []).find(x => x.symbol.toUpperCase() === U || x.name.toUpperCase() === U); if (m) return { id: m.id, sym: m.symbol.toUpperCase(), name: m.name, rank: m.market_cap_rank, mk: m };
+  try { const j = await getJSON(CG + '/search?query=' + encodeURIComponent(Q), 60 * 60e3); const L = j.coins || [];
+    const c = L.find(x => x.symbol.toUpperCase() === U) || L[0]; if (c) return { id: c.id, sym: c.symbol.toUpperCase(), name: c.name, rank: c.market_cap_rank }; } catch (e) {}
+  return { id: null, sym: U.replace(/[-/]?USDT?$/, ''), name: U, rank: null };
+}
+const AZ_POS = /(surge|soar|rall(y|ies)|jump|record|approv|launch|partner|upgrade|mainnet|inflow|buy(s|ing)?\b|adopt|bull|breakout|上漲|大漲|突破|批准|上線|合作|升級|主網|流入|買進|看漲|創新高)/i;
+const AZ_NEG = /(hack|exploit|lawsuit|sue[sd]?\b|probe|delist|plunge|crash|tumble|slump|outflow|ban|fraud|unlock|bear|sell(s|ing|-off)?\b|下跌|大跌|暴跌|駭客|漏洞|訴訟|調查|下架|流出|禁止|詐騙|解鎖|看跌|拋售)/i;
+const AZ_CAT = [['上架／下架', /(list|delist|上架|下架|上幣)/i], ['代幣解鎖', /(unlock|解鎖)/i], ['監管／ETF', /(sec\b|etf|regulat|監管|法規)/i], ['安全事件', /(hack|exploit|駭客|漏洞|被盜)/i], ['產品／升級', /(launch|upgrade|mainnet|上線|升級|主網)/i], ['合作／採用', /(partner|adopt|合作|採用)/i], ['利率／總經', /(fed\b|fomc|cpi|rate|聯準會|利率|通膨)/i]];
+const azMark = s => s === 'ok' ? '<span class="pill down">✓ 通過</span>' : s === 'warn' ? '<span class="pill flat" style="color:var(--accent)">△ 注意</span>' : '<span class="pill up">✗ 不合格</span>';
+
+async function azRun(q) {
+  if (AZ.busy) return; AZ.busy = true; AZ.err = ''; AZ.res = null; renderAz('分析中：抓 K 線、資金費率、新聞…');
+  try {
+    const coin = await azResolve(q); if (!coin) throw new Error('請輸入幣種代號，例如 BTC、SOL、PEPE');
+    const S = coin.sym;
+    const [D, H4, H1, btc, der, mk] = await Promise.all([azKlines(S, 'D'), azKlines(S, 'H4'), azKlines(S, 'H1'), S === 'BTC' ? null : azKlines('BTC', 'D'),
+      fetchDeriv(S + 'USDT').catch(() => ({})),
+      coin.mk ? Promise.resolve(coin.mk) : coin.id ? getJSON(CG + '/coins/markets?vs_currency=usd&ids=' + coin.id + '&price_change_percentage=24h,7d,30d', 10 * 60e3).then(a => a[0]).catch(() => null) : Promise.resolve(null)]);
+    let Dd = D;
+    if (!Dd && coin.id) { try { const b = await cgDaily(coin.id, 365); if (b && b.length >= 60) Dd = { src: 'CoinGecko（只有收盤價）', bars: b.map(x => ({ t: x.t, o: x.c, h: x.c, l: x.c, c: x.c, v: 0 })) }; } catch (e) {} }
+    if (!Dd || Dd.bars.length < 60) throw new Error(`找不到 ${S} 足夠的日 K（Bybit、Hyperliquid、CoinGecko 都沒有 60 根以上）。新幣或冷門幣可能無法分析。`);
+    if (!state.fng) { try { state.fng = await fetchFng(); } catch (e) {} }
+    if (!state.news) { try { await loadNews(); } catch (e) {} }
+    AZ.res = azAnalyze(coin, Dd, H4, H1, btc, der, mk);
+    try { const L = store.get('azlog', []); L.unshift({ t: Date.now(), sym: S, id: coin.id, px: AZ.res.px, v: AZ.res.dec.v, why: AZ.res.dec.why.slice(0, 3) }); store.set('azlog', L.slice(0, 60)); } catch (e) {}
+    try { const R = store.get('azrecent', []).filter(x => x !== S); R.unshift(S); store.set('azrecent', R.slice(0, 8)); } catch (e) {}
+  } catch (e) { AZ.err = e.message || String(e); }
+  AZ.busy = false; renderAz();
+}
+
+function azAnalyze(coin, D, H4, H1, btc, der, mk) {
+  const S = coin.sym, B = D.bars, c = B.map(b => b.c), n = B.length, L = B[n - 1], P = B[n - 2];
+  const a = atr14(B), atrP = a ? a / L.c * 100 : null;
+  const e9 = azEma(c, 9), e21 = azEma(c, 21), s50 = sma(c, 50), rs = azRsiSeries(c);
+  const m12 = azEma(c, 12), m26 = azEma(c, 26), macd = c.map((_, i) => m12[i] != null && m26[i] != null ? m12[i] - m26[i] : null);
+  const sig = azEma(macd.map(x => x ?? 0), 9), hist = macd.map((x, i) => x == null ? null : x - sig[i]);
+  const R = {}, roles = [];
+  // 1 機會掃描
+  const hasV = B.slice(-21).every(b => b.v > 0), vAvg = hasV ? B.slice(-21, -1).reduce((s, b) => s + b.v, 0) / 20 : null, vr = hasV && vAvg > 0 ? L.v / vAvg : null;
+  const chg = (L.c / P.c - 1) * 100, gap = (L.o / P.c - 1) * 100, big = atrP && Math.abs(chg) > 1.5 * atrP;
+  const rN = rs[n - 1], rUp = rN > rs[n - 2], hN = hist[n - 1], hUp = hN > hist[n - 2];
+  const bull = rN > 50 && rUp && hN > 0 && hUp, bear = rN < 50 && !rUp && hN < 0 && !hUp;
+  const s1 = bull ? 'ok' : bear ? 'fail' : 'warn';
+  roles.push({ k: 'scout', ic: '🔍', n: '1. 機會掃描員', s: s1, sum: bull ? '動能同向偏多，值得列入觀察' : bear ? '動能同向偏空，做多不列入' : 'RSI 和 MACD 方向不一致，先觀望', items: [
+    `成交量：${vr == null ? '這個來源沒有成交量' : `昨天是 20 日均量的 ${vr.toFixed(1)} 倍${vr >= 2 ? '（放大 2 倍以上 ⚑）' : ''}`}`,
+    `價格異動：昨天 ${fmt.pct(chg)}${Math.abs(gap) > 0.5 ? `、開盤跳空 ${fmt.pct(gap)}` : ''}${big ? `（超過 1.5 倍日波動 ${atrP.toFixed(1)}%，${chg > 0 ? '急拉' : '急殺'} ⚑）` : ''}`,
+    `RSI ${rN.toFixed(0)}（${rUp ? '上升' : '下降'}）· MACD 柱 ${hN > 0 ? '正' : '負'}且${hUp ? '擴大' : '縮小'}${mk ? ` · 7 日 ${fmt.pct(mk.price_change_percentage_7d_in_currency)}、30 日 ${fmt.pct(mk.price_change_percentage_30d_in_currency)}` : ''}`] });
+  // 2 新聞
+  const NL = (state.news?.list || []).filter(x => x.syms.includes(S) || new RegExp('\\b' + S + '\\b|' + coin.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(x.title)).slice(0, 6);
+  let pos = 0, neg = 0; const cats = new Set();
+  NL.forEach(x => { if (AZ_POS.test(x.title)) pos++; if (AZ_NEG.test(x.title)) neg++; AZ_CAT.forEach(([k, re]) => { if (re.test(x.title)) cats.add(k); }); });
+  const chg7 = (L.c / B[Math.max(0, n - 8)].c - 1) * 100, priced = pos > neg && chg7 > 15;
+  const bT = btc && btc.bars.length > 50 ? (bb => { const cc = bb.map(x => x.c), m = sma(cc, 50); return cc[cc.length - 1] > m[m.length - 1]; })(btc.bars) : null;
+  const s2 = neg > pos || cats.has('安全事件') ? 'fail' : (priced || bT === false || cats.has('代幣解鎖')) ? 'warn' : 'ok';
+  roles.push({ k: 'news', ic: '📰', n: '2. 新聞分析員', s: s2, sum: !NL.length ? '最近 7 天的新聞來源裡沒有提到它（沒消息不代表沒風險）' : neg > pos ? '負面消息較多' : priced ? '利多可能已經反映在價格（7 日已漲 ' + chg7.toFixed(0) + '%）' : pos > neg ? '消息面偏多' : '消息面中性',
+    items: [`相關新聞 ${NL.length} 則：利多字眼 ${pos}、利空字眼 ${neg}${cats.size ? ' · 催化劑：' + [...cats].join('、') : ''}`,
+      bT == null ? (S === 'BTC' ? '大盤就是 BTC 本身' : '大盤（BTC）資料抓不到') : `大盤脈絡：BTC ${bT ? '在 50 日均線上（順風）' : '在 50 日均線下（逆風）'}`],
+    news: NL.slice(0, 3) });
+  // 3 市場情緒（0–100）
+  const fng = state.fng && state.fng.length ? state.fng[state.fng.length - 1].v : null;
+  const fS = der.fund != null ? clamp(0.5 + der.fund / 0.06) * 100 : null, la = der.longAcc ?? null;
+  const parts = [[rN, 0.4], [fng, 0.25], [fS, 0.2], [la, 0.15]].filter(x => x[0] != null), wsum = parts.reduce((s, x) => s + x[1], 0);
+  const score = wsum ? parts.reduce((s, x) => s + x[0] * x[1], 0) / wsum : null;
+  const hype = (chg7 > 15 && vr != null && vr < 1) || (der.oiChg30 > 30 && der.fund > 0.03);
+  const flip = der.fund != null && der.fund7 != null && Math.sign(der.fund) !== Math.sign(der.fund7) && Math.abs(der.fund7) > 0.002;
+  const s3 = score == null ? 'warn' : hype || score >= 80 ? 'warn' : score < 30 ? 'fail' : 'ok';
+  roles.push({ k: 'sent', ic: '🌡', n: '3. 市場情緒員', s: s3, score, sum: score == null ? '情緒數據不足' : hype ? '疑似炒作／過熱：小心追高' : score >= 80 ? '情緒過熱，追進去容易買在高點' : score < 30 ? '情緒冰冷、偏空' : score >= 55 ? '情緒偏多但未過熱' : '情緒中性',
+    items: [`情緒分數 ${score == null ? '—' : score.toFixed(0)}／100（RSI 40%、恐懼貪婪 25%、資金費率 20%、多單帳戶比 15%）`,
+      `恐懼貪婪 ${fng ?? '—'}${fng != null ? '（' + fngZh(fng) + '）' : ''} · 資金費率 ${der.fund != null ? der.fund.toFixed(4) + '%（7 日均 ' + (der.fund7 ?? 0).toFixed(4) + '%）' : '沒有合約'} · 多單帳戶 ${la != null ? la.toFixed(0) + '%' : '—'} · OI 30 日 ${der.oiChg30 != null ? fmt.pct(der.oiChg30, 0) : '—'}`,
+      hype ? '⚑ 價漲量縮或未平倉量暴增＋費率偏高：熱度可能跑在基本面前面' : flip ? '⚑ 資金費率方向剛翻轉：風向可能在變' : '沒有明顯炒作訊號'] });
+  // 4 圖表分析
+  const trD = L.c > s50[n - 1] && e9[n - 1] > e21[n - 1], trDb = L.c < s50[n - 1] && e9[n - 1] < e21[n - 1];
+  const tfTrend = X => { if (!X || X.bars.length < 30) return null; const cc = X.bars.map(b => b.c), a9 = azEma(cc, 9), a21 = azEma(cc, 21), k = cc.length - 1; return cc[k] > a21[k] && a9[k] > a21[k] ? 1 : cc[k] < a21[k] && a9[k] < a21[k] ? -1 : 0; };
+  const t4 = tfTrend(H4), t1 = tfTrend(H1), agree = [trD ? 1 : trDb ? -1 : 0, t4, t1].filter(x => x != null);
+  const sw = []; for (let i = n - 60; i < n - 2; i++) { if (i < 2) continue; if (B[i].l < B[i - 1].l && B[i].l < B[i - 2].l && B[i].l < B[i + 1].l && B[i].l < B[i + 2].l) sw.push(B[i].l); }
+  const sup = sw.filter(x => x < L.c).pop() ?? Math.min(...B.slice(-20).map(b => b.l)), hi60 = Math.max(...B.slice(-61, -1).map(b => b.h));
+  const res = a && hi60 > L.c + 0.5 * a ? hi60 : null; // 收盤離 60 日高不到半個 ATR＝在新高區，上方沒有明顯壓力
+  const stop = a ? L.c - 1.5 * a : null, rr = stop && res ? (res - L.c) / (L.c - stop) : null, tgt = stop ? Math.max(L.c + 3 * (L.c - stop), res || 0) : null;
+  let ms = null; try { const run = ma50Run(B, state.set.ma50Vol || 40), r = run[run.length - 1]; ms = r.enter ? '今天買進訊號' : r.exitAll ? '今天全部賣出訊號' : r.inTrend ? '持有中' : '空手（不在趨勢內）'; } catch (e) {}
+  const s4 = trD && agree.filter(x => x === 1).length >= 2 ? 'ok' : trDb ? 'fail' : 'warn';
+  roles.push({ k: 'chart', ic: '📈', n: '4. 圖表分析員', s: s4, sum: trD ? (s4 === 'ok' ? '日線多頭，多個週期同向' : '日線多頭，但短週期還沒跟上') : trDb ? '日線空頭結構，做多不合格' : '方向不明確（均線糾結）',
+    items: [`日線：收盤 ${fmt.price(L.c)} 在 50 日均線 ${fmt.price(s50[n - 1])} ${L.c > s50[n - 1] ? '上方' : '下方'}，9 EMA ${e9[n - 1] > e21[n - 1] ? '>' : '<'} 21 EMA`,
+      `多週期：日線 ${['空', '整理', '多'][(trD ? 1 : trDb ? -1 : 0) + 1]} · 4 小時 ${t4 == null ? '—' : ['空', '整理', '多'][t4 + 1]} · 1 小時 ${t1 == null ? '—' : ['空', '整理', '多'][t1 + 1]}`,
+      `支撐 ${fmt.price(sup)} · ${res ? '壓力（60 日高）' + fmt.price(res) : '在 60 日新高附近，上方沒有明顯壓力'}${ms ? ` · 你的 50 日均線系統：${ms}` : ''}`,
+      stop ? `計畫：進場約 ${fmt.price(L.c)}、停損 ${fmt.price(stop)}（進場價 − 1.5×ATR14，交易規則第 2 條）、目標 ${fmt.price(tgt)}${rr != null ? ` · 到前高的風險報酬 1:${rr.toFixed(1)}` : ' · 目標用 3R'}；計畫失效：日線收盤跌破 50 日均線 ${fmt.price(s50[n - 1])}` : 'ATR 算不出來，無法定停損'] });
+  // 5 風險管理
+  const E = equityState(), acct = +state.risk.acct || 0, rp0 = +state.risk.riskPct || 1, rp = guardOn() ? Math.min(rp0, riskCap()) : rp0;
+  const sp = stop ? (L.c - stop) / L.c : null, riskAmt = acct * rp / 100, notional = sp ? Math.min(riskAmt / sp, Math.max(E.eq, 0) * RULE.lev) : null;
+  const held = posKeys().has(posKey('c', S)), full = posCount() >= MAX_POS, lk = lockState().locked, dm = ddMode();
+  const cr = btc ? azCorr(azRets(B.slice(-31)), azRets(btc.bars.slice(-31))) : null;
+  const blocks = [], warns = [];
+  if (!acct) warns.push('部位頁還沒設定帳戶資金，倉位用不出來');
+  if (held) warns.push(`你已經持有 ${S}，再買是加碼，不是新倉`);
+  if (full) blocks.push(`持倉已滿 ${MAX_POS} 檔（交易規則第 4 條）`);
+  if (levFull()) blocks.push(`總名目已達淨值 ${RULE.lev} 倍（交易規則第 3 條）`);
+  if (lk) blocks.push(`今天已虧到單日上限，停手到明天`);
+  if (dm === 'pause') blocks.push(`淨值從高點回落達 ${RULE.dd}%，暫停新單`);
+  if (sp && sp > 0.25) warns.push(`停損距離 ${(sp * 100).toFixed(1)}% 很寬，波動大、倉位會很小`);
+  if (cr != null && cr > 0.8 && S !== 'BTC') warns.push(`和 BTC 的 30 日相關係數 ${cr.toFixed(2)}：幾乎同漲同跌，若你已有其他加密持倉等於重複押同一方向`);
+  const s5 = blocks.length ? 'fail' : warns.length ? 'warn' : 'ok';
+  roles.push({ k: 'risk', ic: '🛡', n: '5. 風險管理員', s: s5, sum: blocks.length ? '規則擋下，不能開新倉' : warns.length ? '可以做，但有要注意的地方' : '通過風控',
+    items: [`帳戶 ${fmt.big(acct)} × 每筆 ${rp}% ＝ 最多虧 ${fmt.big(riskAmt)}${notional ? ` → 部位約 ${fmt.big(notional)}（約 ${(notional / Math.max(E.eq, 1)).toFixed(1)} 倍）` : ''}`,
+      `持倉 ${posCount()}/${MAX_POS} 檔 · 總名目 ${fmt.big(openNotional())}（上限淨值 ${RULE.lev} 倍）${cr != null && S !== 'BTC' ? ` · 和 BTC 相關 ${cr.toFixed(2)}` : ''}`,
+      ...blocks.map(x => '⛔ ' + x), ...warns.map(x => '⚠ ' + x)] });
+  // 6 最終決策
+  const fails = roles.filter(r => r.s === 'fail'), wn = roles.filter(r => r.s === 'warn');
+  let v, why = [];
+  if (fails.length) { v = 'pass'; why = fails.map(r => r.n.slice(3) + '：' + r.sum); }
+  else if (rr != null && rr < 2) { v = wn.length ? 'pass' : 'reduce'; why = [`到前高的風險報酬只有 1:${rr.toFixed(1)}（低於 1:2）`, ...wn.map(r => r.n.slice(3) + '：' + r.sum)]; }
+  else if (wn.length >= 3) { v = 'pass'; why = wn.map(r => r.n.slice(3) + '：' + r.sum); }
+  else if (wn.length) { v = 'reduce'; why = wn.map(r => r.n.slice(3) + '：' + r.sum); }
+  else { v = 'go'; why = ['五關都通過']; }
+  if (ms && /買進訊號/.test(ms) && v !== 'pass') why.push('你的 50 日均線系統今天也出買進訊號');
+  if (ms && /空手|賣出/.test(ms) && v === 'go') { v = 'reduce'; why.push('但你的 50 日均線系統目前不在多頭（不是系統訊號，屬於規則外的交易）'); }
+  const dec = { v, why, label: { go: '✅ 可以執行', reduce: '⚠ 縮小部位', pass: '⛔ 放棄' }[v], plan: stop ? { entry: L.c, stop, target: tgt, size: v === 'reduce' && notional ? notional / 2 : v === 'go' ? notional : 0 } : null };
+  roles.push({ k: 'dec', ic: '⚖', n: '6. 最終決策員', s: v === 'go' ? 'ok' : v === 'reduce' ? 'warn' : 'fail', sum: dec.label, items: why.slice(0, 5) });
+  return { coin, src: D.src, px: L.c, day: L.t, roles, dec, mk };
+}
+
+function renderAz(msg) {
+  const el = $('#azOut'); if (!el) return;
+  const rec = store.get('azrecent', []), wl = (state.wl.crypto || []).map(x => x.sym.toUpperCase());
+  const chips = [...new Set([...rec, ...wl])].slice(0, 12);
+  $('#azChips').innerHTML = chips.map(s => `<span class="tag sym" data-az="${esc(s)}">${esc(s)}</span>`).join('');
+  if (msg || AZ.busy) { el.innerHTML = `<div class="card"><div class="empty">${esc(msg || '分析中…')}</div></div>`; return; }
+  if (AZ.err) { el.innerHTML = `<div class="card"><div class="err">${esc(AZ.err)}</div></div>`; renderAzLog(); return; }
+  const R = AZ.res; if (!R) { el.innerHTML = ''; renderAzLog(); return; }
+  const C = R.coin, D = R.dec, col = { go: 'var(--down)', reduce: 'var(--accent)', pass: 'var(--up)' }[D.v];
+  el.innerHTML = `<div class="card" style="border-color:${col}">
+      <div class="flex" style="justify-content:space-between;align-items:flex-start;gap:8px"><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(C.sym)}</b> <span class="mute">${esc(C.name)}${C.rank ? ' · 市值第 ' + C.rank + ' 名' : ''}</span>
+        <div class="note">${fmt.price(R.px)}（${fmt.date(R.day)} 日線收盤）· K 線：${esc(R.src)}${R.mk ? ` · 市值 ${fmt.big(R.mk.market_cap)} · 24h 量 ${fmt.big(R.mk.total_volume)}` : ''}</div></div>
+        <div style="text-align:right;flex:none"><div style="font-size:18px;font-weight:800;white-space:nowrap;color:${col}">${D.label}</div><div class="note">${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })} 分析</div></div></div>
+      <div class="note" style="margin-top:6px">${D.why.map(esc).join('<br>')}</div>
+      ${D.plan && D.v !== 'pass' ? `<div class="note" style="margin-top:6px">建議：進場約 <b style="display:inline">${fmt.price(D.plan.entry)}</b> · 停損 <b style="display:inline">${fmt.price(D.plan.stop)}</b> · 目標 ${fmt.price(D.plan.target)}${D.plan.size ? ` · 部位約 <b style="display:inline">${fmt.big(D.plan.size)}</b>${D.v === 'reduce' ? '（已減半）' : ''}` : ''}</div>` : ''}
+      <div class="flex" style="gap:8px;margin-top:10px;flex-wrap:wrap">${D.plan && D.v !== 'pass' ? '<button class="btn sm" id="azPlan">建立交易計畫</button>' : ''}${C.id ? `<button class="btn ghost sm" data-coin="${esc(C.id)}">看 K 線詳情</button>` : ''}<button class="btn ghost sm" id="azAgain">⟳ 重新分析</button></div>
+    </div>
+    ${R.roles.slice(0, 5).map(r => `<div class="card" style="margin-top:8px"><div class="flex" style="justify-content:space-between"><b>${r.ic} ${esc(r.n)}</b>${azMark(r.s)}</div>
+      <div style="margin:4px 0 2px;font-weight:600">${esc(r.sum)}</div>
+      ${r.score != null ? `<div style="height:6px;border-radius:3px;background:linear-gradient(90deg,#22c55e,#f5b942,#ef4444);position:relative;margin:6px 0"><span style="position:absolute;left:${clamp(r.score / 100) * 100}%;top:-4px;width:3px;height:14px;background:var(--text);border-radius:2px"></span></div>` : ''}
+      <div class="note">${r.items.map(esc).join('<br>')}</div>
+      ${r.news && r.news.length ? `<div style="margin-top:6px">${r.news.map(newsRow).join('')}</div>` : ''}</div>`).join('')}
+    <p class="note" style="margin-top:8px">六個角色都是規則運算（不是聊天機器人），數據來自 Bybit、Hyperliquid、CoinGecko、alternative.me 與新聞 RSS。「縮小」＝照風控部位的一半；「放棄」＝任一關不合格、風險報酬低於 1:2，或三關以上要注意。只是整理數據，不是投資建議；下單前在 TradingView 再確認。</p>`;
+  const pb = $('#azPlan'); if (pb) pb.onclick = () => openPlan({ kind: 'c', sym: C.sym, dir: 'long', entry: +D.plan.entry.toPrecision(6), stop: +D.plan.stop.toPrecision(6), target: +D.plan.target.toPrecision(6), reason: '分析分頁：' + D.label + '｜' + D.why.slice(0, 2).join('；') }, null);
+  const ag = $('#azAgain'); if (ag) ag.onclick = () => azRun(C.sym);
+  renderAzLog();
+}
+function renderAzLog() {
+  const el = $('#azLog'); if (!el) return;
+  const L = store.get('azlog', []);
+  if (!L.length) { el.innerHTML = '<div class="empty">還沒有分析紀錄。每次分析都會留一筆，之後可以回頭看當時的判斷準不準。</div>'; return; }
+  const px = s => { const m = (state.markets || []).find(x => x.symbol.toUpperCase() === s); return m ? m.current_price : null; };
+  el.innerHTML = L.slice(0, 15).map(x => { const now = px(x.sym), ch = now && x.px ? (now / x.px - 1) * 100 : null, lb = { go: '執行', reduce: '縮小', pass: '放棄' }[x.v];
+    return `<div class="row" data-az="${esc(x.sym)}"><div class="nm"><b>${esc(x.sym)} <span class="tag ${x.v === 'go' ? '' : 'warn'}">${lb}</span></b><span>${new Date(x.t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${esc((x.why || [])[0] || '')}</span></div>
+      <div class="px"><div>${fmt.price(x.px)}</div>${ch != null ? `<div class="${cls(ch)}">之後 ${fmt.pct(ch, 1)}</div>` : ''}</div></div>`; }).join('')
+    + '<div class="flex" style="margin-top:6px"><span class="note">「之後」＝分析當時價格到現在的漲跌（只有市值前 100 的幣有現價）</span><span class="sp"></span><button class="btn ghost sm" id="azClr">清除紀錄</button></div>';
+  const cb = $('#azClr'); if (cb) cb.onclick = () => { if (confirm('清除全部分析紀錄？')) { store.set('azlog', []); renderAzLog(); } };
+}
+function azGo() { const q = $('#azQ').value.trim(); if (q) azRun(q); }
+
 /* ================= 事件 ================= */
 let currentTab = 'today';
 function goTab(t) {
@@ -3435,10 +3634,13 @@ function goTab(t) {
   if (t === 'scan') { renderScreener(); if (scrView === 'whale') loadWhales(); else if (scrView !== 'crowd') loadScreener(scrView); }
   if (t === 'review') renderReview();
   if (t === 'hold') renderExposure();
+  if (t === 'az') { renderAz(); setTimeout(() => { try { $('#azQ').focus(); } catch (e) {} }, 50); }
   if (t === 'health' && state.hist) renderTempChart();
 }
 document.addEventListener('click', e => {
   if (e.target.closest('a[href]')) return;
+  const azc = e.target.closest('[data-az]');
+  if (azc) { $('#azQ').value = azc.dataset.az; window.scrollTo(0, 0); return azRun(azc.dataset.az); }
   const p = e.target.closest('[data-pact]');
   if (p) return planAction(p.dataset.pact, p.dataset.id);
   const ns = e.target.closest('#newsSeg button,#newsSeg2 button');
@@ -3488,6 +3690,8 @@ $('#scrSort').onchange = renderScreener;
 $('#scrPat').onchange = renderScreener;
 $('#scrRefresh').onclick = () => loadScreener(scrView, true);
 $('#csvBtn').onclick = exportJournal;
+$('#azGoBtn').onclick = azGo;
+$('#azQ').addEventListener('keydown', e => { if (e.key === 'Enter') azGo(); });
 window.addEventListener('hashchange', () => goTab(location.hash.slice(1)));
 
 /* ================= 啟動 ================= */
