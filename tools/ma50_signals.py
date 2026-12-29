@@ -118,6 +118,13 @@ def us_want(now=None):  # 應該要有哪一天的美股收盤：美東 22:00 �
     now = now or ny_now(); td = now.date()
     return td if is_trade_day(td) and now.hour >= 22 else step_trade_day(td, -1)
 
+# 皮皮 12-29〔57〕：已收盤的最近一個美股交易日（美東 16:00、提早收盤日 13:00 後就算當天，不加 us_want() 的 6 小時寬限）。
+# 只拿來提醒「美股最新收盤還沒進」，不影響停更門檻與訊號（那些仍用 us_want()）
+def us_closed(now=None):
+    now = now or ny_now(); td = now.date()
+    close_h = 13 if NYSE_DAYS.get(td.isoformat()) == 'early' else 16
+    return td if is_trade_day(td) and now.hour >= close_h else step_trade_day(td, -1)
+
 def load_earnings():
     # earnings.json：皮皮維護、放在 main 根目錄（使用者點頭上線後才有）。EARNINGS_FILE 可指定本機檔案測試
     try:
@@ -140,6 +147,8 @@ def check(url, label, kind, earn=None):
     utc_today = datetime.datetime.now(datetime.timezone.utc).date()
     want = us_want() if kind == 'us' else utc_today - datetime.timedelta(days=1)
     ny_today = ny_now().date()
+    closed = us_closed() if kind == 'us' else None  # 〔57〕
+    edge = []  # 〔57〕美股最新收盤還沒進時：持有中、收盤離下一根出場價不到 3% 的檔
     try:
         d = json.load(urllib.request.urlopen(url, timeout=30))
     except Exception as e:
@@ -174,10 +183,12 @@ def check(url, label, kind, earn=None):
         if r['inT'] and not r['exit']:  # 持有中（含今天剛買進）；ATR14＝最近 14 根真實波幅簡單平均，同 plan()
             atr = sum(z['tr'] for z in rs[-14:]) / 14
             if atr > 0 and (r['c'] - r['ma']) / atr < 1: near.append((round((r['c'] - r['ma']) / atr, 2), x['sym'], exit_px(x['c'])))
+            ep = exit_px(x['c'])
+            if closed and day < closed and ep and r['c'] / ep - 1 < 0.03: edge.append(f"{x['sym']} 收盤 ≤ {ep:.6g} 就出（{day.month}/{day.day} 收 {r['c']:.6g}，差 {(r['c'] / ep - 1) * 100:.1f}%）")
         if not tag:
             if note: quiet.append(f"{x['sym']}：" + note.replace('\n    ⚠ ', ' ⚠ ').strip())
             continue
-        line = f"{tag} {x['sym']}（K棒日 {day}{'，舊資料' if x.get('stale') else ''}{('，落後 %d %s' % (lag, unit)) if lag else ''}）"
+        line = f"{tag} {x['sym']}（K棒日 {day}{'，舊資料' if x.get('stale') else ''}{('，落後 %d %s' % (lag, unit)) if lag else ''}{'，待確認：%d/%d 收盤還沒進' % (closed.month, closed.day) if tag == '買進' and closed and day < closed else ''}）"
         line += note  # 拆股自動還原、50 根內有對不上比例的大跳動：先提醒
         # 三叔 12-29 依天天 (133)：「加碼／減碼」是原本 50 日均線＋波動度倉位策略的調倉（目標倉位＝40% ÷ 30 天年化波動），
         # 不是金字塔加碼（12-25 結案不採用）。實戰帳戶照交易規則只在「買進」進場、每檔一筆 1% 風險，調倉不動作；
@@ -198,6 +209,9 @@ def check(url, label, kind, earn=None):
                 line += '\n    ↳ 這是波動度調倉：實戰帳戶不動作（交易規則只在觸硬停損或收盤跌破 SMA50 時出場）'
         hits.append(line)
     print(f"[{label}] 資料更新 {upd}，共 {len(d.get('list', []))} 檔，訊號 {len(hits)} 個（帳戶 {EQ:,.0f} 美金，每筆風險 1%）")
+    if closed and newest and newest < closed:  # 〔57〕天天 (165)：美股約 4 個買進訊號有 1 個隔天收盤就失效
+        print(f"  ⏳ 美股資料停在 {newest.month:02d}-{newest.day:02d}（{closed.month}/{closed.day} 已收盤、還沒進）：買進要等台北約 11:45 新資料確認還在 50 日線上再下單；"
+              f"離出場價 <3% 的持有檔：{'、'.join(edge) if edge else '沒有'}，請用券商收盤價自己對")
     if late:
         print(f"  ⚠ 舊訊號：最新應有 {want} 的 K，{len(late)} 檔最後一根比它舊（最新到 {newest}）。以下訊號可能和前一天重複，今天的 K 還沒進來，先別照著下單")
     for s in hits: print('  ' + s)
@@ -228,7 +242,9 @@ def data_day_line(now_utc=None):
         want = us_want(ny) if kind == 'us' else now_utc.date() - datetime.timedelta(days=1)
         lag = (trade_days_between(last, want) if kind == 'us' else (want - last).days) if last < want else 0
         behind = behind or lag > 0
-        parts.append(f"{name}最後 K {last.month}/{last.day}（{'✓ 最新' if not lag else '落後 %d %s' % (lag, '個交易日' if kind == 'us' else '天')}）")
+        cl = us_closed(ny) if kind == 'us' else None  # 〔57〕寬限內（lag 0）但最新收盤已收、資料還沒進
+        parts.append(f"{name}最後 K {last.month}/{last.day}（{'✓ 最新' if not lag else '落後 %d %s' % (lag, '個交易日' if kind == 'us' else '天')}"
+                     f"{'；%d/%d 已收盤、還沒進，買進待確認' % (cl.month, cl.day) if cl and last < cl and not lag else ''}）")
     return '📅 資料日：' + ' · '.join(parts) + ('。落後的市場，下面的訊號可能是用舊 K 算的，先別照著下單' if behind else '')
 
 if __name__ == '__main__':  # 被 import（例如 tools/signals_log.py）時不自動抓資料
