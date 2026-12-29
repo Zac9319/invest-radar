@@ -1439,7 +1439,7 @@ function openSettings() {
       <div class="flex"><button class="btn ghost sm" id="bkCopy">複製備份</button><button class="btn ghost sm" id="bkRestore">還原</button></div>
       <textarea id="bkText" style="margin-top:8px;height:70px" placeholder="還原時把備份內容貼在這裡"></textarea></div>
     <div class="flex" style="margin-top:12px"><button class="btn" id="sSave" style="flex:1">儲存</button><button class="btn ghost" id="sClear">清除快取</button></div>`);
-  $('#bkCopy').onclick = () => copyText(backupJson($('#bkKey').checked));
+  $('#bkCopy').onclick = () => { store.set('lastBackup', Date.now()); copyText(backupJson($('#bkKey').checked)); };
   $('#bkRestore').onclick = () => { const t = $('#bkText').value.trim(); if (!t) return toast('請先貼上備份內容'); restoreJson(t); };
   $('#sSave').onclick = () => {
     const keyChanged = $('#sKey').value.trim() !== s.tdKey;
@@ -3389,7 +3389,8 @@ function renderTicker() {
   const d = state.deriv?.BTCUSDT; if (d?.fund != null) items.push(`<div>資金費率 <b>${d.fund.toFixed(4)}%</b></div>`);
   $('#ticker').innerHTML = items.join('');
 }
-function renderAllViews() { renderHealth(); renderTicker(); renderMarket(); renderHold(); renderToday(); if (state.whale) renderWhales(); }
+function backupReminder(){ try{ const last=store.get('lastBackup',0); const has=(state.hold&&Object.keys(state.hold).length)||(state.plans&&state.plans.length); if(has && Date.now()-last>7*864e5 && !sessionStorage.getItem('bkReminded')){ sessionStorage.setItem('bkReminded','1'); toast('提醒：部位/計畫資料只存在這台裝置，超過 7 天沒備份了，建議到設定複製備份',8000);} }catch(e){} }
+function renderAllViews() { backupReminder(); renderHealth(); renderTicker(); renderMarket(); renderHold(); renderToday(); if (state.whale) renderWhales(); }
 let usBusy = false;
 async function loadUS() {
   if (!state.set.tdKey || usBusy) return;
