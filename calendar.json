@@ -1,21 +1,5 @@
 [
 {
-"title": "HPI m/m",
-"country": "USD",
-"date": "2026-12-29T09:00:00-05:00",
-"impact": "Low",
-"forecast": "0.1%",
-"previous": "0.0%"
-},
-{
-"title": "S&P/CS Composite-20 HPI y/y",
-"country": "USD",
-"date": "2026-12-29T09:00:00-05:00",
-"impact": "Low",
-"forecast": "2.4%",
-"previous": "2.6%"
-},
-{
 "title": "API Weekly Statistical Bulletin",
 "country": "USD",
 "date": "2026-12-29T16:30:00-05:00",
