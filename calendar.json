@@ -1,21 +1,5 @@
 [
 {
-"title": "Chicago PMI",
-"country": "USD",
-"date": "2026-12-30T09:45:00-05:00",
-"impact": "Low",
-"forecast": "56.2",
-"previous": "57.4"
-},
-{
-"title": "Crude Oil Inventories",
-"country": "USD",
-"date": "2026-12-30T10:30:00-05:00",
-"impact": "Low",
-"forecast": "0.5M",
-"previous": "0.8M"
-},
-{
 "title": "FOMC Meeting Minutes",
 "country": "USD",
 "date": "2026-12-30T14:00:00-05:00",
