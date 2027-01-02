@@ -1642,7 +1642,24 @@ function posKeys() { // 皮皮 12-28 第 12 輪：交易規則第 4 條的 10 �
 }
 const posCount = () => posKeys().size;
 const holdOnlyN = () => Math.max(0, posCount() - openCount());
-const openNotional = () => state.plans.filter(p => p.status === 'open').reduce((s, p) => s + (+p.qty || 0) * (+p.entry || 0), 0); // 進行中部位總名目＝進場價×數量（交易規則第 3、4 條，皮皮 12-28 第 5 輪）
+const planNotional = () => state.plans.filter(p => p.status === 'open').reduce((s, p) => s + (+p.qty || 0) * (+p.entry || 0), 0); // 交易計畫進行中部位＝進場價×數量（皮皮 12-28 第 5 輪）
+// 皮皮 12-29 ㊿（交易規則第 3 條「兩市場全部持倉的總名目」）：只記在持倉清單、沒開交易計畫的部位也要算；有填平均成本用成本×數量（和計畫用進場價一致），
+// 沒填用現價×數量；兩個都沒有就列出來、不算。同一檔已在交易計畫裡就不重複算（同 posKeys）
+function holdNotional() {
+  const P = new Set(state.plans.filter(p => p.status === 'open' && p.sym).map(p => posKey(p.kind, p.sym)));
+  let v = 0, n = 0; const miss = [];
+  Object.entries(state.hold || {}).forEach(([k, h]) => {
+    if (!(h && h.qty > 0)) return;
+    let kind = 'u', sym = k.slice(2), px;
+    if (!k.startsWith('u:')) { const c = (state.wl.crypto || []).find(x => 'c:' + x.id === k); if (!c) return; kind = 'c'; sym = c.sym; px = h.cost > 0 ? h.cost : coinPrice(c.id).px; }
+    else px = h.cost > 0 ? h.cost : livePx('u', sym);
+    if (P.has(posKey(kind, sym))) return;
+    if (px > 0) { v += h.qty * px; n++; } else miss.push(String(sym).toUpperCase());
+  });
+  return { v, n, miss };
+}
+const openNotional = () => planNotional() + holdNotional().v; // 總名目＝交易計畫＋只記在持倉清單（交易規則第 3、4 條）
+const notionalNote = () => { const H = holdNotional(); return (H.n ? `，含持倉清單 ${H.n} 檔 ${fmt.big(H.v)}` : '') + (H.miss.length ? `；${H.miss.join('、')} 沒填成本也讀不到現價，沒算進去` : ''); };
 const levFull = () => { const E = equityState(); return E.eq > 0 && openNotional() >= RULE.lev * E.eq - 1e-9; };
 const guardOn = () => state.risk.guard !== false;
 function equityState() { // 淨值＝帳戶資金（當作起始資金）＋所有已平倉損益，依平倉時間累加找高點
@@ -1659,17 +1676,52 @@ function ruleBlocks(q, o) {
     : `每筆風險設成 ${R.riskPct}%，超過規則上限 ${RULE.risk}%（帳戶 ${fmt.big(A)} 最多虧 ${fmt.big(A * RULE.risk / 100)}）。請把每筆風險改成 ${RULE.risk}% 以下`);
   if (q && q.lev > RULE.lev) b.push(`槓桿 ${q.lev} 倍，超過規則上限 ${RULE.lev} 倍`);
   if (q && posCount() >= MAX_POS && !(q.sym && posKeys().has(posKey(q.kind, q.sym)))) b.push(`已持有 ${posCount()} 檔${holdOnlyN() ? `（含持倉清單 ${holdOnlyN()} 檔）` : ''}，達到規則上限 ${MAX_POS} 檔：新的買進訊號這次略過，之後不補進（有部位出場後，等下一個新的買進訊號再進）`);
-  if (q && levFull()) b.push(`進行中部位總名目 ${fmt.big(openNotional())} 已是淨值 ${fmt.big(E.eq)} 的 ${(openNotional() / E.eq).toFixed(1)} 倍，達到 ${RULE.lev} 倍：交易規則第 4 條，新的買進訊號這次略過，之後不補進`);
+  if (q && levFull()) b.push(`進行中部位總名目 ${fmt.big(openNotional())}${notionalNote()} 已是淨值 ${fmt.big(E.eq)} 的 ${(openNotional() / E.eq).toFixed(1)} 倍，達到 ${RULE.lev} 倍：交易規則第 4 條，新的買進訊號這次略過，之後不補進`);
   if (q) { const EB = earnBlock(q.sym, q.kind); if (EB.block) b.push(EB.block); }
   if (o && o.notional && E.eq > 0 && o.notional / E.eq > RULE.lev + 1e-9) b.push(`部位價值 ${fmt.big(o.notional)} 是淨值的 ${(o.notional / E.eq).toFixed(1)} 倍，超過 ${RULE.lev} 倍上限：停損太近導致部位太大，請放寬停損或縮小部位（最多 ${fmt.big(E.eq * RULE.lev)}）`);
-  const dp = dayPnl(); if (A > 0 && dp <= -A * RULE.day / 100) b.push(`今天已實現虧損 ${fmt.big(-dp)}，達到單日 ${RULE.day}% 上限，停手到明天`);
+  const DM6 = dayMark(), dp = DM6.pnl; if (A > 0 && dp <= -A * RULE.day / 100) b.push(`今天虧損 ${fmt.big(-dp)}（${dayTxt(DM6)}），達到單日 ${RULE.day}% 上限，停手到明天（交易規則第 6 條：含未平倉部位）`);
   if (DM === 'pause') b.push(`淨值 ${fmt.big(E.eq)} 已從高點 ${fmt.big(E.peak)} 回落 ${E.dd.toFixed(1)}%，達到 ${RULE.dd}% 暫停線：先全面檢討，暫停新單（檢討完在部位頁按「已完成檢討」，${ddAfterTxt()}）`);
   return b;
 }
 const blocksHtml = B => B.length ? `<div class="alerts" style="margin-top:8px"><div class="al"><b class="down">⛔ 規則擋下</b><span>${B.map(esc).join('<br>')}</span></div></div>` : '';
-function dayPnl() { return state.plans.filter(p => p.status === 'closed' && p.closedDay === todayKey()).reduce((s, p) => s + (p.pnl || 0), 0); }
+// 皮皮 12-29 ㊿（交易規則第 6 條，三叔 12-29 依天天 (122)）：單日 3% 以「含未平倉部位的收盤淨值」計算，以前 App 只算今天已平倉的已實現損益。
+// 今天損益＝今天平倉的已實現＋未平倉部位（交易計畫＋只記在持倉清單）從「上一根已收完日 K 收盤」到現價的浮動；今天才進場的從進場價算。
+// 加密日 K 台北 08:00 收、美股用最後一個收完的交易日。讀不到 K 線或現價的部位列在 miss、不算（不會因此誤擋，但畫面會講）
+function barsOf(kind, sym) {
+  const S = kind === 'u' ? String(sym).toUpperCase() : String(sym).toUpperCase().replace(/[-/]?USDT?$/, '');
+  if (kind === 'u') return state.usBars[S] || (state.us50bars || {})[S] || null;
+  const c = (state.wl.crypto || []).find(x => String(x.sym).toUpperCase() === S), row = state.scr && state.scr.c && state.scr.c.rows ? state.scr.c.rows.find(x => x.sym === S) : null;
+  return (state.cbars || {})[S] || (c && state.bars[c.id]) || (row && row.bars) || null;
+}
+function prevClose(kind, sym) { // 回傳 { c: 上一根已收完日 K 收盤, t: 那根收完的時間（毫秒） }
+  const b = barsOf(kind, sym); if (!b || !b.length) return null;
+  const last = b[b.length - 1], live = Date.now() - last.t * 1000 < 864e5, x = live ? b[b.length - 2] : last;
+  return x && x.c > 0 ? { c: x.c, t: live ? last.t * 1000 : last.t * 1000 + 864e5 } : null;
+}
+const dayKeyOf = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+function dayMark() {
+  const real = state.plans.filter(p => p.status === 'closed' && p.closedDay === todayKey()).reduce((s, p) => s + (p.pnl || 0), 0);
+  let unreal = 0; const miss = [], inPlan = new Set();
+  state.plans.filter(p => p.status === 'open' && p.sym && +p.qty > 0).forEach(p => {
+    inPlan.add(posKey(p.kind, p.sym));
+    const px = livePx(p.kind, String(p.sym).replace(/[-/]?USDT?$/i, '')), pc = prevClose(p.kind, p.sym), t0 = +p.openedAt || 0, sg = p.dir === 'short' ? -1 : 1;
+    const ref = pc ? (t0 && t0 >= pc.t ? +p.entry : pc.c) : (t0 && dayKeyOf(t0) === todayKey() ? +p.entry : null);
+    if (px > 0 && ref > 0) unreal += sg * p.qty * (px - ref); else miss.push(String(p.sym).toUpperCase());
+  });
+  Object.entries(state.hold || {}).forEach(([k, h]) => {
+    if (!(h && h.qty > 0)) return;
+    let kind = 'u', sym = k.slice(2), px;
+    if (!k.startsWith('u:')) { const c = (state.wl.crypto || []).find(x => 'c:' + x.id === k); if (!c) return; kind = 'c'; sym = c.sym; px = coinPrice(c.id).px; } else px = livePx('u', sym);
+    if (inPlan.has(posKey(kind, sym))) return;
+    const pc = prevClose(kind, sym);
+    if (px > 0 && pc) unreal += h.qty * (px - pc.c); else miss.push(String(sym).toUpperCase());
+  });
+  return { real, unreal, pnl: real + unreal, miss };
+}
+function dayPnl() { return dayMark().pnl; }
+const dayTxt = D => `已實現 ${fmt.sbig(D.real)}＋未平倉浮動 ${fmt.sbig(D.unreal)}，浮動用現價估算、收盤才算數${D.miss.length ? `；${D.miss.join('、')} 讀不到 K 線或現價，沒算` : ''}`;
 // 皮皮 12-27 第 10 輪：守門開著時，停手線取「部位頁設定」和規則 3% 較嚴的那個；原本設成 5% 時，存計畫在 3% 就被擋，停手橫幅和今日卡片卻要到 5% 才出現
-function lockState() { const pct = guardOn() ? Math.min(+state.risk.dayPct || RULE.day, RULE.day) : state.risk.dayPct, lim = state.risk.acct * pct / 100, pnl = dayPnl(); return { pnl, lim, locked: lim > 0 && pnl <= -lim }; }
+function lockState() { const pct = guardOn() ? Math.min(+state.risk.dayPct || RULE.day, RULE.day) : state.risk.dayPct, lim = state.risk.acct * pct / 100, D = dayMark(), pnl = D.pnl; return { pnl, lim, locked: lim > 0 && pnl <= -lim, D }; }
 function openPlan(pre = {}, bars) {
   const last = bars && bars.length ? bars[bars.length - 1].c : null, a = atr(bars);
   const P = v => v == null ? '' : +(+v).toPrecision(6);
@@ -1761,7 +1813,7 @@ function renderToday() {
     : `<div class="empty">${esc(state.errors.chain || '計算中…')}</div>`;
   const L = lockState();
   const EQ = equityState();
-  $('#lockBanner').innerHTML = (L.locked ? `<div class="al"><b class="down">⛔ 停手</b><span>今日已實現虧損 ${fmt.big(-L.pnl)}，達到每日上限 ${fmt.big(L.lim)}。今天不再開新倉。</span></div>` : '')
+  $('#lockBanner').innerHTML = (L.locked ? `<div class="al"><b class="down">⛔ 停手</b><span>今天虧損 ${fmt.big(-L.pnl)}（${esc(dayTxt(L.D))}），達到每日上限 ${fmt.big(L.lim)}。今天不再開新倉。</span></div>` : '')
     + (ddMode() === 'pause' ? `<div class="al"><b class="down">⛔ 暫停新單</b><span>淨值從高點 ${fmt.big(EQ.peak)} 回落 ${EQ.dd.toFixed(1)}%（規則 ${RULE.dd}%），先全面檢討再交易；檢討完到部位頁按「已完成檢討」。</span></div>` : '')
     + (ddMode() === 'recover' ? `<div class="al"><b class="warn">⚠ 恢復期</b><span>每筆風險 ${RULE.ddRisk}%，淨值回到前高 ${fmt.big(EQ.peak)} 才恢復 ${RULE.risk}%（還差 ${fmt.big(EQ.peak - EQ.eq)}，交易規則第 6 條）。</span></div>` : '');
   const T = state.todoRows || [];
@@ -1788,8 +1840,8 @@ function renderToday() {
       <div class="field"><label>帳戶資金（USD）</label><input id="rAcct" type="number" value="${state.risk.acct}"></div>
       <div class="field"><label>每筆最多虧損 %</label><input id="rRisk" type="number" step="0.1" value="${state.risk.riskPct}"></div>
       <div class="field"><label>每日最大虧損 %</label><input id="rDay" type="number" step="0.5" value="${state.risk.dayPct}"></div>
-      <div class="field"><label>今日已實現損益</label><div class="num" style="padding:8px 0;font-weight:700"><span class="${cls(L.pnl)}">${fmt.sbig(L.pnl)}</span> <span class="mute" style="font-weight:400;font-size:12px">上限 −${fmt.big(L.lim)}</span></div></div></div>
-    <div class="note">每筆最多虧 ${fmt.big(state.risk.acct * state.risk.riskPct / 100)} · 持倉中 <b style="display:inline;${posCount() >= MAX_POS ? 'color:#ef4444' : ''}">${posCount()}/${MAX_POS}</b> 檔${holdOnlyN() ? `（交易計畫 ${open.length}＋只記在持倉清單 ${holdOnlyN()}）` : ''}，合計風險 ${fmt.big(openRisk)}（帳戶的 ${state.risk.acct ? (openRisk / state.risk.acct * 100).toFixed(1) : 0}%）${(E => E.eq > 0 && open.length ? ` · 總名目 ${fmt.big(openNotional())}（淨值的 <b style="display:inline;${levFull() ? 'color:#ef4444' : ''}">${(openNotional() / E.eq).toFixed(1)}</b>／${RULE.lev} 倍）` : '')(equityState())}</div>
+      <div class="field"><label>今日損益（含未平倉）</label><div class="num" style="padding:8px 0 2px;font-weight:700"><span class="${cls(L.pnl)}">${fmt.sbig(L.pnl)}</span> <span class="mute" style="font-weight:400;font-size:12px">上限 −${fmt.big(L.lim)}</span></div><div class="mute" style="font-size:11px">已實現 ${fmt.sbig(L.D.real)} · 浮動 ${fmt.sbig(L.D.unreal)}${L.D.miss.length ? ` · ${esc(L.D.miss.join('、'))} 沒現價沒算` : ''}</div></div></div>
+    <div class="note">每筆最多虧 ${fmt.big(state.risk.acct * state.risk.riskPct / 100)} · 持倉中 <b style="display:inline;${posCount() >= MAX_POS ? 'color:#ef4444' : ''}">${posCount()}/${MAX_POS}</b> 檔${holdOnlyN() ? `（交易計畫 ${open.length}＋只記在持倉清單 ${holdOnlyN()}）` : ''}，合計風險 ${fmt.big(openRisk)}（帳戶的 ${state.risk.acct ? (openRisk / state.risk.acct * 100).toFixed(1) : 0}%）${(E => E.eq > 0 && (open.length || holdNotional().n) ? ` · 總名目 ${fmt.big(openNotional())}${holdNotional().n ? `（含持倉清單 ${holdNotional().n} 檔）` : ''}（淨值的 <b style="display:inline;${levFull() ? 'color:#ef4444' : ''}">${(openNotional() / E.eq).toFixed(1)}</b>／${RULE.lev} 倍）` : '')(equityState())}</div>
     <div id="effPosLine">${effPosHtml(open)}</div>
     ${posCount() >= MAX_POS ? `<div class="warnl">⚠ 已持有 ${posCount()} 檔，達到交易規則上限 ${MAX_POS} 檔：新的買進訊號這次略過，之後不補進（有部位出場後，等下一個新的買進訊號再進）</div>` : ''}
     <label class="note" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="rGuard" style="width:auto" ${guardOn() ? 'checked' : ''}> 交易規則守門：每筆 ≤${RULE.risk}%、槓桿 ≤${RULE.lev} 倍、最多 ${MAX_POS} 檔（或總名目到 ${RULE.lev} 倍就不開新倉）、美股財報前 ${EARN_PRE} 個交易日不進場、單日虧 ${RULE.day}% 停手、回落 ${RULE.dd}% 暫停（檢討完${ddStep() ? `每筆 ${RULE.ddRisk}% 到回前高` : `恢復每筆 ${RULE.risk}%`}）</label>
@@ -2550,7 +2602,7 @@ function renderWeek() {
     ${V.length ? `<div style="margin-top:8px"><b style="font-size:13px">違規紀錄（${V.length}）</b>${V.slice(0, 8).map(v => `<div class="warnl">✗ ${v}</div>`).join('')}</div>` : '<div class="note" style="margin-top:8px;color:var(--up)">✓ 這週沒有違規，照計畫執行</div>'}`;
 }
 // 系統訊號成績單（空檔任務池「訊號成績單資料」的畫面）：讀 data-signals 分支的 signals.json（signals.yml 每天寫入），
-// 統計 50 日均線系統每個買進／加碼訊號「照規則做」的結果：觸 1.5×ATR14 硬停損或收盤跌破 50 日線出場，R＝(出場−進場)÷(進場−停損)
+// 統計 50 日均線系統每個買進訊號「照規則做」的結果（皮皮 12-29 ㊿：調倉訊號實戰不動作、回測 PORT-F 也不加碼，不算進成績）：觸 1.5×ATR14 硬停損或收盤跌破 50 日線出場，R＝(出場−進場)÷(進場−停損)
 const SYS_SIG_URL = 'https://raw.githubusercontent.com/Zac9319/invest-radar/data-signals/signals.json';
 let sysSigBusy = false;
 async function loadSysSig(force) {
@@ -2561,7 +2613,7 @@ async function loadSysSig(force) {
   } catch (e) { state.sysSig = { at: Date.now(), list: null }; state.sysSigErr = /404/.test(e.message) ? 'none' : e.message; }
   sysSigBusy = false; renderSysSig();
 }
-function sysSigAgg(L) { // L＝有 entry 的買進／加碼訊號
+function sysSigAgg(L) { // L＝有 entry 的買進訊號
   const C = L.filter(s => s.status === 'closed' && s.R != null), O = L.filter(s => s.status === 'open');
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const w = C.filter(s => s.R > 0), lo = C.filter(s => s.R <= 0);
@@ -2585,8 +2637,8 @@ function renderSysSig() {
   const S = state.sysSig;
   if (!S) { el.innerHTML = '<div class="empty"><span class="spin">⟳</span> 讀取訊號紀錄…</div>'; return; }
   if (!S.list) { el.innerHTML = `<div class="empty">${state.sysSigErr === 'none' ? '訊號紀錄還沒開始累積：signals.yml 排程上線後，每天台北 11:50 會把 50 日均線系統的買賣訊號存起來，隔天起這裡就會出現成績。' : '訊號紀錄讀取失敗：' + esc(state.sysSigErr || '')}</div>`; return; }
-  const E = S.list.filter(s => (s.act === 'buy' || s.act === 'add') && s.entry), sells = S.list.filter(s => s.act === 'sell').length;
-  if (!E.length) { el.innerHTML = `<div class="empty">已記錄 ${S.list.length} 筆訊號，還沒有買進或加碼訊號可以統計。</div>`; return; }
+  const E = S.list.filter(s => s.act === 'buy' && s.entry), adds = S.list.filter(s => s.act === 'add').length, sells = S.list.filter(s => s.act === 'sell').length;
+  if (!E.length) { el.innerHTML = `<div class="empty">已記錄 ${S.list.length} 筆訊號，還沒有買進訊號可以統計。</div>`; return; }
   const A = sysSigAgg(E), first = E.reduce((m, s) => s.bar < m ? s.bar : m, E[0].bar);
   const kc = (l, v, c = '') => `<div class="kcard"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
   const R = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
@@ -2598,12 +2650,12 @@ function renderSysSig() {
   el.innerHTML = `${S.sample ? '<div class="warnl" style="margin-bottom:6px">⚠ 這是用過去 60 天日 K 回補的樣本資料，不是每天實際記下的訊號</div>' : ''}
     ${miss.length ? `<div class="warnl" style="margin-bottom:6px">⚠ 還沒記進來：${miss.map(x => `${mk[x.mkt]} ${esc(x.sym)}（${mdTxt(x.bar)} 買進）`).join('、')}。App 已算出這${miss.length > 1 ? '幾個' : '個'}訊號，但 signals 排程還沒跑到（GitHub 排程常晚好幾小時），記上後才會計入，在那之前下面的筆數和勝率少算${miss.length > 1 ? '這幾筆' : '這一筆'}</div>` : ''}
     ${old ? `<div class="warnl" style="margin-bottom:6px">⚠ 紀錄停在 ${upd.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}，超過 2 天沒更新，請看 GitHub Actions 的 signals 排程</div>` : ''}
-    <div class="grid2">${kc('買進／加碼訊號', E.length + ' 筆')}${kc('已出場勝率', A.wr == null ? '—' : A.wr.toFixed(0) + '%' + ` <small class="mute">${A.c} 筆</small>`)}${kc('每筆期望值', R(A.exp), cls(A.exp || 0))}${kc('平均賺／賠', `${A.aw == null ? '—' : A.aw.toFixed(2)} ／ ${A.al == null ? '—' : A.al.toFixed(2)}R`)}${kc('出場方式', `停損 ${A.stop} ／ 破線 ${A.ma}`)}${kc('持有中（浮動）', `${A.o} 筆 ${A.o ? R(A.openR) : ''}`, cls(A.openR))}</div>
+    <div class="grid2">${kc('買進訊號', E.length + ' 筆')}${kc('已出場勝率', A.wr == null ? '—' : A.wr.toFixed(0) + '%' + ` <small class="mute">${A.c} 筆</small>`)}${kc('每筆期望值', R(A.exp), cls(A.exp || 0))}${kc('平均賺／賠', `${A.aw == null ? '—' : A.aw.toFixed(2)} ／ ${A.al == null ? '—' : A.al.toFixed(2)}R`)}${kc('出場方式', `停損 ${A.stop} ／ 破線 ${A.ma}`)}${kc('持有中（浮動）', `${A.o} 筆 ${A.o ? R(A.openR) : ''}`, cls(A.openR))}</div>
     ${A.o ? (() => { const all = E.filter(s => s.R != null), ex = all.reduce((t, s) => t + s.R, 0) / all.length; return `<div class="note" style="margin-top:6px">把持有中的浮動 R 一起算，每筆期望值 <b class="${cls(ex)}" style="display:inline">${R(ex)}</b>（趨勢系統賺錢的部位通常抱比較久，只看已出場會偏低）</div>`; })() : ''}
     <table style="margin-top:8px"><thead><tr><th style="white-space:nowrap">市場</th><th>筆數</th><th>勝率</th><th>期望值</th><th>5／10／20 天後</th></tr></thead><tbody>${rows.map(([n, a]) => `<tr><td style="white-space:nowrap">${n}</td><td class="num">${a.n}</td><td class="num">${a.wr == null ? '—' : a.wr.toFixed(0) + '%'}</td><td class="num ${cls(a.exp || 0)}">${R(a.exp)}</td><td class="num">${rc(a.r5)} ／ ${rc(a.r10)} ／ ${rc(a.r20)}</td></tr>`).join('')}</tbody></table>
-    <h3 style="font-size:13px;margin:10px 0 4px">最近的買進／加碼訊號</h3>
-    ${recent.map(s => `<div class="row" ${s.mkt === 'us' ? `data-us="${esc(s.sym)}"` : ''}><div class="nm"><b>${esc(s.sym)} <span class="note">${mk[s.mkt] || ''} ${s.act === 'add' ? '加碼' : '買進'} ${mdTxt(s.bar)}</span></b><span>進場 ${fmt.price(s.entry)} · 停損 ${fmt.price(s.stop)}（−${s.stopPct}%）· 倉位 ${fmt.big(s.notional)}${s.r5 != null ? ` · 5 天後 ${fmt.pct(s.r5, 1)}` : ''}</span></div><div class="px num">${st(s)}${s.exitBar ? `<div class="mute">${mdTxt(s.exitBar)} 出場</div>` : ''}</div></div>`).join('')}
-    <p class="note" style="margin-top:6px">從 ${first.slice(0, 4) === String(new Date().getFullYear()) ? mdTxt(first) : first.replace(/-0?/g, '/')} 起記錄（另有 ${sells} 筆賣出訊號）。R＝(出場價 − 進場價) ÷ (進場價 − 停損價)，進場用訊號那天收盤、盤中觸停損以停損價（跳空就用開盤價）出場，未計手續費與滑價。5／10／20 天後＝訊號那天收盤買進、不管停損，之後第 5、10、20 根 K 的平均漲跌。勝率與期望值只算已出場的。已出場不滿 20 筆前只當參考${A.c < 20 ? `（目前 ${A.c} 筆）` : ''}；和上面「交易日誌」比，就知道是系統不好還是執行走樣。${S.updated ? ` 資料更新於 ${new Date(S.updated).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}。` : ''}</p>`;
+    <h3 style="font-size:13px;margin:10px 0 4px">最近的買進訊號</h3>
+    ${recent.map(s => `<div class="row" ${s.mkt === 'us' ? `data-us="${esc(s.sym)}"` : ''}><div class="nm"><b>${esc(s.sym)} <span class="note">${mk[s.mkt] || ''} 買進 ${mdTxt(s.bar)}</span></b><span>進場 ${fmt.price(s.entry)} · 停損 ${fmt.price(s.stop)}（−${s.stopPct}%）· 倉位 ${fmt.big(s.notional)}${s.r5 != null ? ` · 5 天後 ${fmt.pct(s.r5, 1)}` : ''}</span></div><div class="px num">${st(s)}${s.exitBar ? `<div class="mute">${mdTxt(s.exitBar)} 出場</div>` : ''}</div></div>`).join('')}
+    <p class="note" style="margin-top:6px">從 ${first.slice(0, 4) === String(new Date().getFullYear()) ? mdTxt(first) : first.replace(/-0?/g, '/')} 起記錄（另有 ${sells} 筆賣出訊號${adds ? `、${adds} 筆調倉訊號（原策略波動度調整，實戰不動作，不算進成績）` : ''}）。R＝(出場價 − 進場價) ÷ (進場價 − 停損價)，進場用訊號那天收盤、盤中觸停損以停損價（跳空就用開盤價）出場，未計手續費與滑價。5／10／20 天後＝訊號那天收盤買進、不管停損，之後第 5、10、20 根 K 的平均漲跌。勝率與期望值只算已出場的。已出場不滿 20 筆前只當參考${A.c < 20 ? `（目前 ${A.c} 筆）` : ''}；和上面「交易日誌」比，就知道是系統不好還是執行走樣。${S.updated ? ` 資料更新於 ${new Date(S.updated).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}。` : ''}</p>`;
 }
 function renderReview() {
   renderWeek(); renderSignals(); renderJournal();
@@ -2695,20 +2747,28 @@ function relLagHtml(r, kind) {
 // 代幣解鎖／增發提醒（天天 12-25 第 1 輪建議）：手動維護，只放查得到來源的，查不到的不顯示；不擋單，只提醒可能的賣壓。有日期的過了就自動不顯示
 const UNLOCKS = [
   // 12-27 皮皮第 10 輪：ENA 照天天 (106) 查證改回 9,375 萬枚（團隊）；1.88 億是 8 月改約前的舊時程（多算了已在 10-05 一次放完的投資人份）。TAO 12-26 新進場（天天 (104)）
-  { sym: 'ENA', date: '2027-01-05', t: '團隊解鎖 9,375 萬枚（約流通量 0.69%），之後每月 5 日同量到 2028-03；投資人份已在 2026-10-05 一次放完（8 月改約），有些網站寫 1.88 億是舊時程', src: 'KuCoin／DefiLlama，天天 (106)', asof: '12/27' },
+  { sym: 'ENA', date: '2027-01-05', every: 5, until: '2028-03-05', t: '團隊解鎖 9,375 萬枚（約流通量 0.69%），之後每月 5 日同量到 2028-03；投資人份已在 2026-10-05 一次放完（8 月改約），有些網站寫 1.88 億是舊時程', src: 'KuCoin／DefiLlama，天天 (106)', asof: '12/27' },
   { sym: 'CC', t: '沒有供給上限，每週增發約 0.37%；11 月每日燒毀約為增發的 8 成，淨供給仍小幅增加', src: '天天 12-25 ⑤㉞調研' },
   { sym: 'WLD', t: '持續解鎖，每週約增加流通量 0.5%', src: '天天 12-25 調研' },
   // 12-27 皮皮第 6 輪：補系統持有或有訊號的幣（天天 12-27 (83)(94) 調研卡，來源附在每筆）；PUMP 的下一筆只是照每月線性釋放推算，不是公告日，所以不填 date（不倒數）
   { sym: 'PI', t: '每天都在解鎖：12 月全月約 1.32 億枚（約流通量 1.2%）；1 月數字查不到', src: 'Bittime，天天 (94)', asof: '12/27' },
-  { sym: 'PIEVERSE', t: '11-14 起內部人（團隊顧問 20%、投資人 15%）線性釋放，每月數量官方沒公布；12-14 一筆約 3,340 萬枚（約總量 3.3%）', src: 'CoinDCX，天天 (94)', asof: '12/27' },
-  { sym: 'PUMP', t: '2026-08-12 起每月線性釋放 68.75 億枚；照此推算下一筆約 1/12（推算，不是官方公告日）', src: 'Blockworks，天天 (94)', asof: '12/27' },
+  { sym: 'PIEVERSE', t: '11-14 起內部人（團隊顧問 20%、投資人 15%）分批釋放，每月數量官方沒公布；12-14 一筆約 3,340～3,620 萬枚（約總量 3.3%、流通量 9.8%）；1 月沒有', src: 'CoinDCX／TradingView，天天 (94)(160)', asof: '12/29' },
+  { sym: 'PIEVERSE', date: '2027-02-14', t: '解鎖約 8,638 萬枚（約總量 8.64%，比 12-14 那筆大一倍多）', src: 'CryptoRank，天天 (160)', asof: '12/29' },
+  { sym: 'VVV', t: '每週持續釋放約 7.15 萬枚（年化約流通量 7.5%）；1/5、2/5、3/5 起每年增發降到 180／150／100 萬枚（增發變少＝賣壓減輕；要多簽手動執行，沒執行就不算）。另有一份清單列 1/27 一筆 55.4 萬枚（約 1.1%），只有一個來源、和每週數字對不上，不倒數', src: 'DefiLlama／Venice 官方 12-09 貼文（CoinMarketCal 轉載），天天 (116)(160)', asof: '12/29' },
+  // 12-29 皮皮第 5 輪：照天天 (160) 更新 PUMP、PIEVERSE，補系統持有中的 VVV；有兩個以上來源對不上的不填 date（不倒數）
+  { sym: 'PUMP', t: '1 月約 1/11～1/14 有一筆（團隊＋投資人）：DefiLlama 寫 1/11、68.75 億枚（約流通量 2%），另一份清單寫 47.9 億（1.4%），鏈上合約推得 1/14、48.2 億；官方沒公布有日期的解鎖表，三個來源對不上，所以不倒數', src: 'DefiLlama／mrnasdog／Vestream，天天 (160)', asof: '12/29' },
   { sym: 'MORPHO', t: '上限 10 億、已解鎖約 37%；每月約解 930 萬枚（約每天 30 萬枚）', src: 'CoinGlass，天天 (83)', asof: '12/27' },
   { sym: 'TAO', t: '沒有查到創投／團隊解鎖；2025-12 第一次減半後，每天新發 3,600 枚（礦工與驗證者獎勵）', src: 'The Block，天天 (104)', asof: '12/27' }
 ];
 const UNLOCK_ASOF = '12/25';
+function nextEvery(x, today) {
+  let y = +x.date.slice(0, 4), m = +x.date.slice(5, 7);
+  for (let i = 0; i < 120; i++) { const d = `${y}-${String(m).padStart(2, '0')}-${String(x.every).padStart(2, '0')}`; if (x.until && d > x.until) return null; if (d >= today) return d; if (++m > 12) { m = 1; y++; } }
+  return null;
+}
 function unlockHtml(sym) {
-  const s = String(sym || '').toUpperCase(), today = new Date().toISOString().slice(0, 10);
-  const U = UNLOCKS.filter(x => x.sym === s && !(x.date && x.date < today)); if (!U.length) return '';
+  const s = String(sym || '').toUpperCase(), today = new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10); // 台北日期（皮皮 12-29：以前用 UTC，台北清晨會晚一天）
+  const U = UNLOCKS.map(x => x.every ? { ...x, date: nextEvery(x, today) } : x).filter(x => x.sym === s && x.date !== null && !(x.date && x.date < today)); if (!U.length) return '';
   return U.map(x => { const d = x.date ? Math.round((Date.parse(x.date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 864e5) : null, soon = d != null && d <= 7;
     return `<span class="mute" style="display:block;margin-top:2px${soon ? ';color:var(--accent)' : ''}">🔓 ${x.date ? `下次解鎖 ${mdTxt(x.date)}（${d ? d + ' 天後' : '今天'}）：` : '供給：'}${esc(x.t)} <span style="opacity:.7">（${esc(x.src)}，${esc(x.asof || UNLOCK_ASOF)} 查；只提醒、不擋單）</span></span>`; }).join('');
 }
@@ -2797,7 +2857,9 @@ async function loadMa50(force) {
 function ma50Act(L) {
   if (L.enter) return ['買進', 'up', `持有 ${Math.round(L.tgt * 100)}%`];
   if (L.exitAll) return ['全部賣出', 'down', '跌破 50 日線'];
-  if (L.adjust) return [L.addUp ? '加碼' : '減碼', L.addUp ? 'up' : 'warn', `調到 ${Math.round(L.tgt * 100)}%`];
+  // 皮皮 12-29 ㊿（交易規則第 1 條，三叔 12-29 依天天 (118)(123)(133)）：原本的「加碼／減碼」是原策略的波動度調倉，實戰帳戶不動作；
+  // 以前標綠字「加碼」、旁邊還有 1% 試算，照做同一檔風險會變約 2%。和 tools/ma50_signals.py（07dab61）同一個說法
+  if (L.adjust) return ['調倉（實戰不動作）', 'flat', `原策略${L.addUp ? '調高' : '調低'}到 ${Math.round(L.tgt * 100)}%，不是新買進`];
   if (L.held > 0) return ['持有', 'flat', `約 ${Math.round(L.held * 100)}%`];
   if (L.up && !L.inTrend) return ['等平均K', 'warn', '站上均線，平均K 還沒收漲'];
   return ['空手', 'flat', '在 50 日線下方'];
@@ -2808,14 +2870,14 @@ function ma50Row(r, kind) {
     <span>${kind === 'u' && r.name ? esc(r.name.replace(/\s+(Common Stock|Class [A-Z].*|Ordinary Shares.*|American Depositary.*|Capital Stock)$/i, '')) + ' · ' : ''}離 50 日線 <b class="${dist >= 0 ? 'up' : 'down'}" style="display:inline">${fmt.pct(dist, 1)}</b> · 50 日線 ${fmt.price(L.ma)} · 30 天年化波動 ${L.vol != null ? Math.round(L.vol * 100) + '%' : '—'} · 平均K ${L.haUp ? '收漲' : '收跌'} · ${(() => { const lg = rowLag(r, kind), dt = new Date(L.t * 1000), t = `K 線 ${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`; return lg > MA50_MAXLAG ? `<b style="display:inline;color:#ef4444">${t}（落後 ${lg} ${kind === 'u' ? '個交易日' : '天'}，訊號不採用）</b>` : lg ? `<span style="color:var(--accent)">${t}（落後 ${lg} 天）</span>` : t; })()}</span>${kind === 'u' ? earnHtml(r) : ''}${caHtml(r)}${isStaleRow(r, kind) || r.ca ? '' : riskCalcHtml(r)}${kind === 'u' && !isStaleRow(r, kind) && !r.ca ? nextOpenHtml(r) : ''}${isStaleRow(r, kind) ? '' : relLagHtml(r, kind)}${isStaleRow(r, kind) || r.ca ? '' : exitNearHtml(r, kind)}${isStaleRow(r, kind) ? '' : distHint(L, dist, kind)}${isStaleRow(r, kind) ? '' : surgeHtml(r, kind)}${kind === 'c' ? unlockHtml(r.sym) : ''}</div>
     <div class="px num"><div>${fmt.price(L.c)}</div><div class="mute">#${r.rank || '—'}</div><div style="margin-top:4px">${tvBtn(kind, r.sym)}</div></div></div>`;
 }
-// 進場離 50 日線多遠（天天 12-24 第 3 輪⑮）：買進／加碼訊號旁標「高於 50 日線幾 %」。剛好壓在線上（不到 1%）的訊號，
+// 進場離 50 日線多遠（天天 12-24 第 3 輪⑮）：買進訊號旁標「高於 50 日線幾 %」（皮皮 12-29 ㊿：調倉不是進場點，不標）。剛好壓在線上（不到 1%）的訊號，
 // 歷史上約 6 成 3 天內就出場（美股樣本內 58%、樣本外 56%，加密 61%）；平均 R 美股為正、加密為負，方向不一致，所以只提醒、不擋
 const DIST_NEAR = 1;
 const DIST_STAT = { u: '約 56～58%', c: '約 61%' };
 function distHint(L, dist, kind) {
-  if (!(L.enter || L.addUp) || !(dist >= 0)) return '';
+  if (!L.enter || !(dist >= 0)) return '';
   const near = dist < DIST_NEAR;
-  return `<span style="display:block;margin-top:2px">${L.enter ? '買進' : '加碼'}點高於 50 日線 <b style="display:inline" class="${near ? 'warn' : ''}">${dist.toFixed(1)}%</b>${near ? `<span class="mute" style="display:block">剛好壓在線上：這類訊號歷史上${DIST_STAT[kind] || '約 6 成'} 在 3 天內就跌回線下出場（天天 12-24 ⑮，${kind === 'u' ? '美股 2025-07～2026-12' : '加密 2025-12～2026-12'}）。多半是小賠，整組長期不一定虧，照規則掛好停損即可，不擋單</span>` : ''}</span>`;
+  return `<span style="display:block;margin-top:2px">買進點高於 50 日線 <b style="display:inline" class="${near ? 'warn' : ''}">${dist.toFixed(1)}%</b>${near ? `<span class="mute" style="display:block">剛好壓在線上：這類訊號歷史上${DIST_STAT[kind] || '約 6 成'} 在 3 天內就跌回線下出場（天天 12-24 ⑮，${kind === 'u' ? '美股 2025-07～2026-12' : '加密 2025-12～2026-12'}）。多半是小賠，整組長期不一定虧，照規則掛好停損即可，不擋單</span>` : ''}</span>`;
 }
 // 離出場線多近（天天 12-25 第 11 輪㉚建議）：持有中的部位標「離 50 日線幾個 ATR14」＝(收盤 − 50 日線) ÷ ATR14（簡單平均，同試算）。
 // ㉚：不到 1 個 ATR 的持倉，歷史上約一半在 5 個交易日內「收盤跌破 50 日線」出場（美股前後兩半 54.5%／55.5%，加密 59.1%／48.4%），
@@ -2836,7 +2898,7 @@ const exitPxTxt = (r, kind, X) => `${kind === 'u' ? '下個交易日' : '下一�
 function exitNearHtml(r, kind) {
   const L = r.L; if (!L.inTrend || L.exitAll) return ''; // 只看系統持有中（含今天剛買進）
   const x = atrDist(r); if (x == null) return '';
-  const near = x < EXIT_NEAR_ATR, dup = (L.enter || L.addUp) && (L.c / L.ma - 1) * 100 < DIST_NEAR; // 買進點剛好壓線時，下面「買進點高於 50 日線」已有同類說明，這裡只標數字
+  const near = x < EXIT_NEAR_ATR, dup = L.enter && (L.c / L.ma - 1) * 100 < DIST_NEAR; // 買進點剛好壓線時，下面「買進點高於 50 日線」已有同類說明，這裡只標數字
   const X = nextExitPx(r, kind);
   return `<span style="display:block;margin-top:2px${near ? '' : ';opacity:.85'}">🎯 離出場線（50 日線）<b style="display:inline" class="${near ? 'warn' : ''}">${atrTxt(x)} 個 ATR</b>${X ? ` · ${exitPxTxt(r, kind, X)}${near ? '，可先在 TradingView 設這個價位的提醒' : ''}` : ''}${near && dup ? '（貼近出場線，見下一行）' : ''}${near && !dup ? `<span class="mute" style="display:block">貼近出場線：不到 1 個 ATR 的持倉，歷史上約一半在 5 個交易日內收盤跌破 50 日線出場（天天 12-25 ㉚，${EXIT_NEAR_STAT[kind === 'u' ? 'u' : 'c']}；離線 2 個 ATR 以上只有 3～6%）。照規則掛好停損、收盤破線就出，不用提前賣</span>` : ''}</span>`;
 }
@@ -2922,7 +2984,7 @@ function renderMa50() {
   const effSum = EP && EP.neff != null ? `<div class="note" style="margin-top:6px">🧩 系統持有中 ${EP.used} 檔，${EP.win} 日平均兩兩相關 <b style="display:inline;color:var(--text)">${EP.rho.toFixed(2)}</b> → 約等於 <b style="display:inline;color:var(--text)">${EP.neff.toFixed(1)} 檔</b>獨立部位${EP.miss.length ? `（${EP.miss.map(esc).join('、')} 缺日線沒算）` : ''}。天天 12-25 ⑲：歷史中位${kind === 'u' ? '美股約 5.6～6.4 檔（相關 0.12～0.14）' : '加密約 2.1～2.2 檔（相關 0.39～0.42）'}。同漲同跌時檔數多不等於分散，單日 −${RULE.day}% 停手、回落 ${RULE.dd}% 暫停比「最多 ${MAX_POS} 檔」更直接管這件事。只顯示、不擋。</div>` : '';
   el.innerHTML = seg + ma50FreshHtml() + breadthHtml(kind, ok) + surgeNoteHtml(kind) + `<div class="note">${head}</div>${stale}${earnSum}${gapSum}${evSum}${capSum}${washSum}${effSum}
     ${!ok.length && !old.length && miss.length ? `<div class="warnl" style="margin-top:8px">⚠ ${miss.length} 檔今天 K 線都抓不到，系統今天不出訊號（不是「沒有訊號」）：持倉先到 TradingView 看收盤有沒有跌破 50 日線或你的停損，過一陣子按 ⟳ 重試。</div>` : !ok.length && old.length ? `<div class="warnl" style="margin-top:8px">⚠ ${old.length} 檔 K 線都停更超過 ${MA50_MAXLAG} ${kind === 'u' ? '個交易日' : '天'}，系統今天不出訊號（不是「沒有訊號」）：持倉先到 TradingView 看收盤有沒有跌破 50 日線或你的停損。</div>` : !buy.length && !sell.length && !adj.length ? '<div class="note" style="margin-top:8px;color:var(--text)">今天沒有買進、賣出或調整的訊號，照原本的部位不動。</div>' : ''}
-    ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調整倉位', adj, true)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}${grp(`⚠ 最新一根疑似拆股／配股：人工確認（不出訊號）`, caR, true)}${grp(`⚠ K 線停更超過 ${MA50_MAXLAG} 天（不出訊號）`, old, true)}
+    ${grp('🟢 買進', buy, true)}${grp('🔴 全部賣出', sell, true)}${grp('🔁 調倉（原策略波動度調整，實戰不動作）', adj, false)}${grp('持有中', hold, false)}${grp('站上均線、等平均K 收漲', wait, false)}${grp(`⚠ 最新一根疑似拆股／配股：人工確認（不出訊號）`, caR, true)}${grp(`⚠ K 線停更超過 ${MA50_MAXLAG} 天（不出訊號）`, old, true)}
     <div class="note" style="margin-top:8px">空手（在 50 日線下方）${flat} 檔${miss.length ? ` · 抓不到日線：${miss.map(r => esc(r.sym)).join('、')}` : ''}</div>
     ${bt}
     <div class="note" style="margin-top:8px">「持有中」是假設你完全照規則操作時，系統帳上應有的比例。持倉％指這一檔要放多少資金，不是整個帳戶；多檔同時有訊號時，請自己分配總資金。「風險試算」照交易規則第 2、3 條：停損＝進場價 − 1.5×ATR14（下單就掛硬停損），用部位頁的帳戶資金與每筆風險 % 算倉位，槓桿最多 3 倍；和 08:10 訊號通知的算法相同。${kind === 'u' ? '「下次財報」來自團隊手動維護的 earnings.json，官方公告優先，灰字是預估日。' : ''}${kind === 'u' ? '美股數據每個交易日收盤後（台北清晨 6:40 左右）由 GitHub 排程從 Yahoo 抓一次；波動率年化方式和你的指標一樣用 √365。' : ''}</div>`;
@@ -2932,7 +2994,7 @@ function renderMa50() {
 function top3Items() {
   const I = [], add = (lv, ic, t, d, tab) => I.push({ lv, ic, t, d, tab });
   const L = lockState(), EQ = equityState();
-  if (L.locked) add(0, '⛔', '今天停手，不開新倉', `今日已實現虧損 ${fmt.big(-L.pnl)}，達到每日上限 ${fmt.big(L.lim)}（交易規則：單日虧 ${RULE.day}% 停手）`, 'hold');
+  if (L.locked) add(0, '⛔', '今天停手，不開新倉', `今天虧損 ${fmt.big(-L.pnl)}（${dayTxt(L.D)}），達到每日上限 ${fmt.big(L.lim)}（交易規則第 6 條：單日虧 ${RULE.day}% 停手，含未平倉部位）`, 'hold');
   if (ddMode() === 'pause') add(0, '⛔', '暫停新單，先檢討', `淨值從高點 ${fmt.big(EQ.peak)} 回落 ${EQ.dd.toFixed(1)}%，達到 ${RULE.dd}% 暫停線；檢討完到部位頁按「已完成檢討」，${ddAfterTxt()}`, 'review');
   let bad = [];
   try { bad = sysVsHoldRows().filter(x => x.lv >= 3); } catch (e) {}
@@ -3006,9 +3068,9 @@ function sysVsHoldRows() {
     if (stop > 0 && L.c <= stop) return { ...h, r, lv: 4, st: `收盤 ${fmt.price(L.c)} 已低於你的停損 ${fmt.price(stop)}：照規則應已出場，確認硬停損有沒有掛上`, c: 'down' };
     if (L.exitAll) return { ...h, r, lv: 4, st: `系統今天「全部賣出」：收盤 ${fmt.price(L.c)} 跌破 50 日線 ${fmt.price(L.ma)}（${fmt.pct(dist, 1)}），你還持有`, c: 'down' };
     if (!(L.held > 0) && !L.enter) return { ...h, r, lv: 3, st: `系統空手：收盤在 50 日線${dist < 0 ? '下方' : '附近、還沒收漲進場'}（${fmt.pct(dist, 1)}），你的部位系統不會持有`, c: 'down' };
-    if (L.adjust) return { ...h, r, lv: 2, st: `系統今天調整倉位（波動變了），檢查你的部位大小`, c: 'warn' };
-    const xa = atrDist(r); if (xa != null && xa < EXIT_NEAR_ATR) return { ...h, r, lv: 2, near: true, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}（${atrTxt(xa)} 個 ATR）${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}。貼近出場線（${EXIT_NEAR_STAT[h.kind]}一週內被洗出場），照規則收盤破線就出、不用提前賣${(X => X ? `；出場價：${h.kind === 'u' ? '下個交易日' : '下一根日 K '}收盤 ≤ ${fmt.price(X)}` : '')(nextExitPx(r, h.kind))}`, c: 'warn' }; // 天天 12-25 ㉚：離 50 日線不到 1 個 ATR → 標黃（注意），只提醒
-    return { ...h, r, lv: 0, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}`, c: 'up' };
+    const adjN = L.adjust ? '。今天的「調倉」是原策略的波動度調整：實戰帳戶不動作，你的部位不用改' : ''; // 皮皮 12-29 ㊿（第 1 條）：以前寫「檢查你的部位大小」、標黃
+    const xa = atrDist(r); if (xa != null && xa < EXIT_NEAR_ATR) return { ...h, r, lv: 2, near: true, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}（${atrTxt(xa)} 個 ATR）${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}。貼近出場線（${EXIT_NEAR_STAT[h.kind]}一週內被洗出場），照規則收盤破線就出、不用提前賣${(X => X ? `；出場價：${h.kind === 'u' ? '下個交易日' : '下一根日 K '}收盤 ≤ ${fmt.price(X)}` : '')(nextExitPx(r, h.kind))}${adjN}`, c: 'warn' }; // 天天 12-25 ㉚：離 50 日線不到 1 個 ATR → 標黃（注意），只提醒
+    return { ...h, r, lv: 0, st: `系統${L.enter ? '今天買進' : '也持有'}：在 50 日線上方 ${fmt.pct(dist, 1)}${stop > 0 ? `，距你的停損 ${((L.c / stop - 1) * 100).toFixed(1)}%` : ''}${adjN}`, c: 'up' };
   }).map(earnBump).sort((a, b) => b.lv - a.lv || a.sym.localeCompare(b.sym));
 }
 // 皮皮 12-27 第 12 輪（天天 (108)：ENA 12-22 盤中低 0.1147 打到停損 0.1161、收盤 0.1219 沒破）：持倉對照原本只看「最後一根收盤 ≤ 你的停損」，
@@ -3185,6 +3247,7 @@ function riskPlan(r) {
 }
 function riskCalcHtml(r) {
   const L = r.L; if (L.exitAll || !(L.held > 0 || (L.up && !L.inTrend))) return '';
+  if (L.adjust) return `<span style="display:block;margin-top:2px">↳ 調倉不是新買進：實戰帳戶不動作（交易規則第 1 條：只在「買進」進場、每檔一筆 ${RULE.risk}% 風險；照 ${RULE.risk}% 再買一次同一檔，風險會變約 ${RULE.risk * 2}%）</span>`; // 皮皮 12-29 ㊿：不再附 1% 試算
   const P = riskPlan(r); if (!P) return '';
   return `<span style="display:block;margin-top:2px">${P.over ? `<b class="down" style="display:inline">部位頁每筆風險設 ${P.over}%，超過規則上限 ${P.rcap}%${P.rcap < RULE.risk ? '（第 6 條恢復期）' : ''}，這裡照 ${P.rcap}% 算。</b>` : ''}${P.rp}% 風險試算：停損 <b style="display:inline">${fmt.price(P.stop)}</b>（進場 ${fmt.price(L.c)} − 1.5×ATR14，距離 ${(P.sp * 100).toFixed(1)}%）· 帳戶 ${fmt.big(P.A)} 每筆虧 ${fmt.big(P.risk)} → 倉位 <b style="display:inline">${fmt.big(P.pos)}</b>、槓桿 <b class="${P.capped ? 'down' : ''}" style="display:inline">${P.lev.toFixed(1)} 倍</b>${P.capped ? `<b class="down" style="display:inline">（照 1% 要 ${fmt.big(P.want)}，超過 ${P.cap} 倍上限，最多 ${fmt.big(P.A * P.cap)}）</b>` : ''} · 收盤跌破 50 日線 ${fmt.price(L.ma)} 也全賣</span>`;
 }
@@ -3459,10 +3522,11 @@ async function azKlines(sym, tf) { // 只回傳已收盤的 K（最後一根還�
   return null;
 }
 async function azResolve(q) { // 代號或名稱 → CoinGecko 幣種
-  const Q = q.trim(); if (!Q) return null; const U = Q.toUpperCase();
+  const Q = q.trim(); if (!Q) return null; const U0 = Q.toUpperCase().replace(/\s+/g, '').replace(/^\$/, ''), U1 = U0.replace(/[-/_]?(USDT|USDC)(\.P|PERP)?$/, '').replace(/[-/]USD$/, ''), U = U1.length >= 2 ? U1 : U0; // 皮皮 12-29 第 10 輪：BTCUSDT、$PEPE、btc/usdt 也認得
   const m = (state.markets || []).find(x => x.symbol.toUpperCase() === U || x.name.toUpperCase() === U); if (m) return { id: m.id, sym: m.symbol.toUpperCase(), name: m.name, rank: m.market_cap_rank, mk: m };
   try { const j = await getJSON(CG + '/search?query=' + encodeURIComponent(Q), 60 * 60e3); const L = j.coins || [];
-    const c = L.find(x => x.symbol.toUpperCase() === U) || L[0]; if (c) return { id: c.id, sym: c.symbol.toUpperCase(), name: c.name, rank: c.market_cap_rank }; } catch (e) {}
+    const c = L.find(x => x.symbol.toUpperCase() === U) || L.find(x => x.name.toUpperCase() === U || x.id.toUpperCase() === U); if (c) return { id: c.id, sym: c.symbol.toUpperCase(), name: c.name, rank: c.market_cap_rank };
+    if (L.length) return { id: null, sym: U, name: U, rank: null, alt: L.slice(0, 3).map(x => `${x.symbol.toUpperCase()}（${x.name}）`) }; } catch (e) {} // 皮皮 12-29 第 10 輪：不拿第一筆別的幣頂替
   return { id: null, sym: U.replace(/[-/]?USDT?$/, ''), name: U, rank: null };
 }
 const AZ_POS = /(surge|soar|rall(y|ies)|jump|record|approv|launch|partner|upgrade|mainnet|inflow|buy(s|ing)?\b|adopt|bull|breakout|上漲|大漲|突破|批准|上線|合作|升級|主網|流入|買進|看漲|創新高)/i;
@@ -3479,8 +3543,8 @@ async function azRun(q) {
       fetchDeriv(S + 'USDT').catch(() => ({})),
       coin.mk ? Promise.resolve(coin.mk) : coin.id ? getJSON(CG + '/coins/markets?vs_currency=usd&ids=' + coin.id + '&price_change_percentage=24h,7d,30d', 10 * 60e3).then(a => a[0]).catch(() => null) : Promise.resolve(null)]);
     let Dd = D;
-    if (!Dd && coin.id) { try { const b = await cgDaily(coin.id, 365); if (b && b.length >= 60) Dd = { src: 'CoinGecko（只有收盤價）', bars: b.map(x => ({ t: x.t, o: x.c, h: x.c, l: x.c, c: x.c, v: 0 })) }; } catch (e) {} }
-    if (!Dd || Dd.bars.length < 60) throw new Error(`找不到 ${S} 足夠的日 K（Bybit、Hyperliquid、CoinGecko 都沒有 60 根以上）。新幣或冷門幣可能無法分析。`);
+    if ((!Dd || Dd.bars.length < 60) && coin.id) { try { const b = await cgDaily(coin.id, 365); if (b && b.length >= 60) Dd = { src: 'CoinGecko（只有收盤價）', bars: b.map(x => ({ t: x.t, o: x.c, h: x.c, l: x.c, c: x.c, v: 0 })) }; } catch (e) {} }
+    if (!Dd || Dd.bars.length < 60) throw new Error(`找不到 ${S} 足夠的日 K（Bybit、Hyperliquid、CoinGecko 都沒有 60 根以上）。新幣或冷門幣可能無法分析。${coin.alt && coin.alt.length ? `你是不是要找：${coin.alt.join('、')}？` : ''}`);
     if (!state.fng) { try { state.fng = await fetchFng(); } catch (e) {} }
     if (!state.news) { try { await loadNews(); } catch (e) {} }
     AZ.res = azAnalyze(coin, Dd, H4, H1, btc, der, mk);
@@ -3574,7 +3638,16 @@ function azAnalyze(coin, D, H4, H1, btc, der, mk) {
   else { v = 'go'; why = ['五關都通過']; }
   if (ms && /買進訊號/.test(ms) && v !== 'pass') why.push('你的 50 日均線系統今天也出買進訊號');
   if (ms && /空手|賣出/.test(ms) && v === 'go') { v = 'reduce'; why.push('但你的 50 日均線系統目前不在多頭（不是系統訊號，屬於規則外的交易）'); }
-  const dec = { v, why, label: { go: '✅ 可以執行', reduce: '⚠ 縮小部位', pass: '⛔ 放棄' }[v], plan: stop ? { entry: L.c, stop, target: tgt, size: v === 'reduce' && notional ? notional / 2 : v === 'go' ? notional : 0 } : null };
+  // 皮皮 12-29 第 9 輪（交易規則第 1、2 條對照）：實戰帳戶只做 50 日均線買進訊號、每筆 1%；系統今天買進時這頁的縮小／放棄只是參考、試算照 1%，系統不是買進時實戰帳戶不做
+  const closeOnly = /只有收盤價/.test(D.src || ''); // 皮皮 12-29 第 10 輪：CoinGecko 備援只有收盤價
+  const sysBuy = !!(ms && /買進訊號/.test(ms)) && !closeOnly && !held;
+  const rule = closeOnly ? `實戰帳戶：這個來源只有收盤價（CoinGecko），ATR14 只算得到收盤跳動，大約只有真實的 4 成，停損會太近、部位會太大；50 日均線訊號也可能和 08:10 不同。以 08:10 通知為準，不要照這頁的停損下單`
+    : held ? `實戰帳戶：你已經持有 ${S}，交易規則每檔只做一筆（系統的調倉／加碼實戰不動作），這頁不給再買的部位`
+    : ms == null ? '實戰帳戶：這個來源算不出 50 日均線訊號，以 08:10 通知為準（交易規則第 1 條：只做 50 日均線買進訊號）'
+    : sysBuy ? `實戰帳戶：今天是 50 日均線買進訊號 → 照交易規則每筆 ${RULE.risk}%、停損 1.5×ATR14 進場；這頁的「縮小／放棄」只是參考，不改倉位（天天 (54) 貼線不縮量；(151)(154) 大盤、週線濾網都沒有比較好）`
+    : `實戰帳戶：交易規則第 1 條只做 50 日均線買進訊號，系統今天是「${ms}」，這筆屬規則外交易，實戰帳戶不做`;
+  const dec = { v, why, sysBuy, rule, label: { go: '✅ 可以執行', reduce: '⚠ 縮小部位', pass: '⛔ 放棄' }[v], plan: stop ? { entry: L.c, stop, target: tgt, size: sysBuy ? notional : v === 'reduce' && notional ? notional / 2 : v === 'go' ? notional : 0 } : null };
+  if (dec.plan && (closeOnly || held)) dec.plan = null; // 皮皮 12-29 第 10 輪：停損不準或已持有，不給試算與「建立交易計畫」
   roles.push({ k: 'dec', ic: '⚖', n: '6. 最終決策員', s: v === 'go' ? 'ok' : v === 'reduce' ? 'warn' : 'fail', sum: dec.label, items: why.slice(0, 5) });
   return { coin, src: D.src, px: L.c, day: L.t, roles, dec, mk };
 }
@@ -3593,15 +3666,16 @@ function renderAz(msg) {
         <div class="note">${fmt.price(R.px)}（${fmt.date(R.day)} 日線收盤）· K 線：${esc(R.src)}${R.mk ? ` · 市值 ${fmt.big(R.mk.market_cap)} · 24h 量 ${fmt.big(R.mk.total_volume)}` : ''}</div></div>
         <div style="text-align:right;flex:none"><div style="font-size:18px;font-weight:800;white-space:nowrap;color:${col}">${D.label}</div><div class="note">${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })} 分析</div></div></div>
       <div class="note" style="margin-top:6px">${D.why.map(esc).join('<br>')}</div>
-      ${D.plan && D.v !== 'pass' ? `<div class="note" style="margin-top:6px">建議：進場約 <b style="display:inline">${fmt.price(D.plan.entry)}</b> · 停損 <b style="display:inline">${fmt.price(D.plan.stop)}</b> · 目標 ${fmt.price(D.plan.target)}${D.plan.size ? ` · 部位約 <b style="display:inline">${fmt.big(D.plan.size)}</b>${D.v === 'reduce' ? '（已減半）' : ''}` : ''}</div>` : ''}
-      <div class="flex" style="gap:8px;margin-top:10px;flex-wrap:wrap">${D.plan && D.v !== 'pass' ? '<button class="btn sm" id="azPlan">建立交易計畫</button>' : ''}${C.id ? `<button class="btn ghost sm" data-coin="${esc(C.id)}">看 K 線詳情</button>` : ''}<button class="btn ghost sm" id="azAgain">⟳ 重新分析</button></div>
+      ${D.rule ? `<div class="note" style="margin-top:6px;padding:4px 8px;border-left:3px solid ${D.sysBuy ? 'var(--down)' : 'var(--accent)'}">${esc(D.rule)}</div>` : ''}
+      ${D.plan && (D.v !== 'pass' || D.sysBuy) ? `<div class="note" style="margin-top:6px">建議：進場約 <b style="display:inline">${fmt.price(D.plan.entry)}</b> · 停損 <b style="display:inline">${fmt.price(D.plan.stop)}</b> · 目標 ${fmt.price(D.plan.target)}${D.plan.size ? ` · 部位約 <b style="display:inline">${fmt.big(D.plan.size)}</b>${D.sysBuy ? `（系統買進，照每筆 ${RULE.risk}%）` : D.v === 'reduce' ? '（已減半）' : ''}` : ''}</div>` : ''}
+      <div class="flex" style="gap:8px;margin-top:10px;flex-wrap:wrap">${D.plan && (D.v !== 'pass' || D.sysBuy) ? '<button class="btn sm" id="azPlan">建立交易計畫</button>' : ''}${C.id ? `<button class="btn ghost sm" data-coin="${esc(C.id)}">看 K 線詳情</button>` : ''}<button class="btn ghost sm" id="azAgain">⟳ 重新分析</button></div>
     </div>
     ${R.roles.slice(0, 5).map(r => `<div class="card" style="margin-top:8px"><div class="flex" style="justify-content:space-between"><b>${r.ic} ${esc(r.n)}</b>${azMark(r.s)}</div>
       <div style="margin:4px 0 2px;font-weight:600">${esc(r.sum)}</div>
       ${r.score != null ? `<div style="height:6px;border-radius:3px;background:linear-gradient(90deg,#22c55e,#f5b942,#ef4444);position:relative;margin:6px 0"><span style="position:absolute;left:${clamp(r.score / 100) * 100}%;top:-4px;width:3px;height:14px;background:var(--text);border-radius:2px"></span></div>` : ''}
       <div class="note">${r.items.map(esc).join('<br>')}</div>
       ${r.news && r.news.length ? `<div style="margin-top:6px">${r.news.map(newsRow).join('')}</div>` : ''}</div>`).join('')}
-    <p class="note" style="margin-top:8px">六個角色都是規則運算（不是聊天機器人），數據來自 Bybit、Hyperliquid、CoinGecko、alternative.me 與新聞 RSS。「縮小」＝照風控部位的一半；「放棄」＝任一關不合格、風險報酬低於 1:2，或三關以上要注意。只是整理數據，不是投資建議；下單前在 TradingView 再確認。</p>`;
+    <p class="note" style="margin-top:8px">六個角色都是規則運算（不是聊天機器人），數據來自 Bybit、Hyperliquid、CoinGecko、alternative.me 與新聞 RSS。「縮小」＝照風控部位的一半；「放棄」＝任一關不合格、風險報酬低於 1:2，或三關以上要注意。實戰帳戶照交易規則：只做 50 日均線買進訊號、每筆 1%，這頁的判斷不改這兩條。只是整理數據，不是投資建議；下單前在 TradingView 再確認。</p>`;
   const pb = $('#azPlan'); if (pb) pb.onclick = () => openPlan({ kind: 'c', sym: C.sym, dir: 'long', entry: +D.plan.entry.toPrecision(6), stop: +D.plan.stop.toPrecision(6), target: +D.plan.target.toPrecision(6), reason: '分析分頁：' + D.label + '｜' + D.why.slice(0, 2).join('；') }, null);
   const ag = $('#azAgain'); if (ag) ag.onclick = () => azRun(C.sym);
   renderAzLog();
